@@ -1,0 +1,16 @@
+name: androider-security
+services:
+  mobsf:
+    image: opensecurity/mobile-security-framework-mobsf:v4.6.4
+    container_name: androider-mobsf
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18000:8000"
+    environment:
+      MOBSF_API_KEY: ${ANDROIDER_MOBSF_API_KEY:?Run scripts/setup-mobsf.ps1 first}
+      MOBSF_ASYNC_ANALYSIS: "0"
+      MOBSF_DOMAIN_MALWARE_SCAN: "0"
+    volumes:
+      - androider-mobsf-data:/home/mobsf/.MobSF
+volumes:
+  androider-mobsf-data:

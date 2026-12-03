@@ -1,0 +1,17 @@
+services:
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:aea6c163749e1caca37f907976dcf337177ddf5f558808f2aa591618fd3a6eef
+    container_name: androider-minio
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: androider
+      MINIO_ROOT_PASSWORD: "${ANDROIDER_MINIO_SECRET:?missing MinIO secret}"
+    ports:
+      - "127.0.0.1:19092:9000"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:
+    name: androider-minio-data

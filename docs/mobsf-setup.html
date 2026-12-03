@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Androider · MobSF 服务部署说明</title>
+<style>body{max-width:880px;margin:50px auto;padding:24px;font:15px/1.9 'Microsoft YaHei',sans-serif;color:#4c3d58}h1{color:#7957cc}h2{font-size:19px;margin-top:30px}pre{background:#f6f2fb;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px}code{color:#7957cc}a{color:#7957cc}</style>
+<h1>APK 安全扫描 · MobSF 服务</h1>
+<p>Androider 通过 MobSF REST API 分析 APK。服务独立运行，应用便携包不包含 MobSF 或 Docker。扫描使用真实 APK 文件，不需要 MuMu，也不会操作被测 App。</p>
+<h2>使用已有服务</h2><p>在“项目设置 → MobSF 连接配置”填写服务地址与 API Key，点击“保存并测试连接”。确认地址对应你要使用的服务；回到“安全扫描”页面选择在线 MuMu 实例及已安装的应用。开始扫描后，Androider 将读取应用的基础 APK 并上传至该地址。凭据加密保存在本机。</p>
+<h2>在当前 Windows 电脑部署</h2>
+<p>启动 Docker Desktop 后，在“项目设置 → MobSF 连接配置”点击“部署环境”。验证通过后，Androider 会自动填写并保存服务地址和 API Key。</p>
+<h2>使用 PowerShell 部署</h2>
+<ol><li>安装并启动支持 Linux 容器的 Docker Desktop。</li><li>在本说明所在的 <code>security-service</code> 文件夹中打开 PowerShell。源码环境则在项目根目录打开。</li><li>运行下方部署脚本。首次运行会下载 MobSF 镜像，可能需要几分钟。</li><li>部署完成后重新打开 Androider。首次尚无连接配置时，程序会自动导入本机服务凭据并加密保存。已有配置不会被覆盖。</li></ol>
+<pre>powershell -NoProfile -File .\scripts\setup-mobsf.ps1</pre>
+<p>本机服务地址为 <code>http://127.0.0.1:18000</code>，只监听当前电脑。脚本会保留已有服务凭据和 Docker 数据卷，不影响其他项目的数据库。API 凭据文件位于 <code>%APPDATA%\Androider\mobsf-service.env</code>，请留在本机。</p>
+<h2>如何使用</h2><ol><li>选择本地 APK 文件，点击“开始扫描”。</li><li>扫描期间可以切换页面，通过顶部“查看扫描进度”返回。</li><li>结束后查看风险等级、描述、位置与证据，可打开本地 HTML 或 MobSF PDF，导出原始 JSON / PDF。</li></ol>
+<p>取消等待或关闭 Androider 仅停止本机等待，MobSF 服务端可能继续分析。重新打开后保留本地历史，未接收完成的任务会标记为中断。静态分析结果需要结合实际业务确认，敏感权限或特征匹配不等同于已确认漏洞。</p>
+<h2>服务维护</h2><p>部署文件固定使用 MobSF v4.6.4。服务使用独立 Docker 数据卷，重启电脑后由 Docker 恢复；扫描时需保持 Docker 正常运行。连接失败时先检查 Docker 和服务状态，再测试 API Key。</p>
+<pre>docker ps --filter name=androider-mobsf
+docker start androider-mobsf</pre>
+<p>MobSF 官方项目：<a href="https://github.com/MobSF/Mobile-Security-Framework-MobSF">Mobile Security Framework</a>。</p></html>

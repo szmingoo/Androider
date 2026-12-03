@@ -1,0 +1,135 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { screenshot } from './adb';
+import { redact } from './domain';
+import { createMiniCpmClient, executeMiniCpmSteps } from './minicpm';
+import { captureUiSnapshot } from './android-ui';
+import { scaleRegressionGestures } from './regression-recorder';
+import { usesMiniCpmAdapter, midsceneModelFamily } from '../shared/model-config';
+import type { CaseProgress, Settings, TestCase } from '../shared/types';
+import type { RegressionStep } from '../shared/regression';
+
+process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; adbPath: string; reportDir: string; yaml?: string; yamlLaunch?: string }) => {
+  const { testCase, settings, deviceId, adbPath, reportDir, yaml, yamlLaunch } = input;
+  let agent: Awaited<ReturnType<typeof import('@midscene/android').agentFromAdbDevice>> | undefined;
+  let error: string | undefined;
+  let report: string | undefined;
+  let screenshotFile: string | undefined;
+  const log = (message: string) => process.send?.({ type: 'log', message });
+  let currentProgress: CaseProgress = { phase: 'preparing', message: '正在初始化执行环境…' };
+  const progress = (update: Partial<CaseProgress>) => {
+    currentProgress = { ...currentProgress, ...update };
+    process.send?.({ type: 'progress', progress: currentProgress });
+  };
+  const phase = (phase: CaseProgress['phase'], message: string) => progress({ phase, message, step: undefined, totalSteps: undefined });
+  const captureUi = () => captureUiSnapshot(adbPath, deviceId);
+  try {
+    progress(currentProgress);
+    const model = settings.model;
+    const miniCpm = usesMiniCpmAdapter(model);
+    const family = midsceneModelFamily(model);
+    process.env.MIDSCENE_RUN_DIR = reportDir;
+    const adbServerPort = process.env.ANDROID_ADB_SERVER_PORT;
+    const { agentFromAdbDevice } = await import('@midscene/android');
+    log('正在创建 Midscene Android Agent…');
+    phase('preparing', '正在连接设备并创建 Android Agent…');
+    agent = await agentFromAdbDevice(deviceId, {
+      androidAdbPath: adbPath,
+      ...(adbServerPort ? { remoteAdbPort: Number(adbServerPort), remoteAdbHost: process.env.ANDROID_ADB_SERVER_HOST || '127.0.0.1' } : {}),
+      generateReport: true, outputFormat: 'single-html', autoPrintReportMsg: false,
+      reportFileName: `case-${testCase.id}`, cache: false,
+      exposeRunAdbShellAction: yaml !== undefined || !miniCpm,
+      ...(miniCpm ? { createOpenAIClient: async (client: any) => createMiniCpmClient(client, log, captureUi), replanningCycleLimit: 30 } : {}),
+      ...(yaml !== undefined && !model.model ? { createOpenAIClient: async () => { throw new Error('此步骤需要视觉模型，请先在模型配置中选择模型。'); } } : {}),
+      ...(model.model ? { modelConfig: {
+        MIDSCENE_MODEL_BASE_URL: model.baseUrl,
+        MIDSCENE_MODEL_API_KEY: model.apiKey || 'local-no-key',
+        MIDSCENE_MODEL_NAME: model.model,
+        ...(family ? { MIDSCENE_MODEL_FAMILY: family } : {}),
+        MIDSCENE_MODEL_TIMEOUT: String(Math.min(settings.caseTimeout * 1000, 180000))
+      } } : yaml !== undefined ? { modelConfig: {
+        // Midscene requires these metadata fields even for a pure ADB workflow.
+        // The factory above rejects visual actions before they can call a provider.
+        MIDSCENE_MODEL_BASE_URL: 'http://127.0.0.1:1/v1',
+        MIDSCENE_MODEL_NAME: 'adb-only',
+        MIDSCENE_MODEL_API_KEY: 'no-model-configured',
+        MIDSCENE_MODEL_FAMILY: 'qwen3-vl'
+      } } : {}),
+      onTaskStartTip: tip => { log(String(tip)); progress({ message: String(tip) }); },
+      aiContexts: { aiAct: '严格按测试用例操作，不要为了让断言成功而修改测试数据或跳过步骤。操作步骤包含中间检查点时应检查；失败就报错。' }
+    });
+    if (yaml !== undefined) {
+      const writeReport = agent._writeYamlExecutionReport.bind(agent);
+      agent._writeYamlExecutionReport = async record => {
+        const steps: RegressionStep[] = record.document.cases.flatMap(task => {
+          const results = record.execution?.cases.find(outcome => outcome.caseIndex === task.caseIndex)?.run?.steps;
+          return task.definition.steps.map((step, index) => {
+            const result = results?.find(outcome => outcome.stepIndex === index);
+            return {
+              task: task.definition.name,
+              name: regressionStepName(step.node, step.input),
+              index: index + 1,
+              status: result?.status === 'success' ? 'passed' : result?.status === 'failed' ? 'failed' : 'skipped',
+              durationMs: result?.durationMs
+            };
+          });
+        });
+        process.send?.({ type: 'regression-steps', steps });
+        return writeReport(record);
+      };
+      if (yamlLaunch) {
+        phase('launching', '正在启动脚本指定的应用…');
+        await agent.launch(yamlLaunch);
+      }
+      phase('executing', '正在回放 YAML 脚本…');
+      let playback = yaml;
+      if (yaml.includes('androider-screen:')) {
+        const frame = await screenshot(adbPath, deviceId);
+        playback = scaleRegressionGestures(yaml, { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) });
+      }
+      await agent.runYaml(playback);
+    } else {
+      await agent.recordToReport('用例名称', { content: testCase.name || `用例 ${testCase.id}` });
+      if (settings.packageName) { phase('launching', `正在启动应用 ${settings.packageName}`); log(`启动应用 ${settings.packageName}`); await agent.launch(settings.packageName); }
+      phase('executing', '正在执行操作步骤');
+      log('执行操作步骤');
+      if (miniCpm) await executeMiniCpmSteps(agent, settings, testCase.steps, log, captureUi, (step, totalSteps, message) => progress({ step, totalSteps, message }));
+      else await agent.aiAct(testCase.steps);
+      phase('asserting', '正在验证预期结果');
+      log('验证预期结果');
+      await agent.aiAssert(testCase.expected);
+      log('预期结果验证通过');
+    }
+  } catch (cause: any) { error = redact(String(cause?.message || cause), [settings.model.apiKey]); }
+  finally {
+    phase('finishing', '正在保存截图和执行报告…');
+    try {
+      const buffer = await screenshot(adbPath, deviceId);
+      screenshotFile = path.join(reportDir, `case-${testCase.id}.png`);
+      await fs.writeFile(screenshotFile, buffer);
+    } catch (cause: any) { log(`未保存截图：${cause.message}`); }
+    if (agent) {
+      try { await agent.destroy(); } catch (cause: any) { log(`报告收尾：${cause.message}`); }
+      report = agent.reportFile || undefined;
+    }
+  }
+  process.send?.({ type: 'result', status: error ? 'failed' : 'passed', error, report, screenshot: screenshotFile }, () => process.exit(0));
+});
+
+function regressionStepName(node: string, input: Record<string, unknown>) {
+  const action = node === 'action' && typeof input.name === 'string' ? input.name : node;
+  if (action.toLowerCase() === 'runadbshell') {
+    const params = input.params as { command?: unknown } | undefined;
+    const command = String(input.command ?? params?.command ?? '');
+    if (command.startsWith('input tap ')) return '点击';
+    if (command.startsWith('input swipe ')) {
+      const [, , x1, y1, x2, y2] = command.split(/\s+/);
+      return x1 === x2 && y1 === y2 ? '长按' : '滑动';
+    }
+    const labels: Record<string, string> = { '3': '主页', '4': '返回', '66': '回车', '67': '退格', '187': '最近任务' };
+    return labels[command.match(/^input keyevent (\d+)$/)?.[1] ?? ''] || '执行 ADB 命令';
+  }
+  if (action === 'sleep') return '等待';
+  if (action === 'Input') return '输入文字';
+  return action;
+}

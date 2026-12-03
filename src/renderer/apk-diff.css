@@ -1,0 +1,49 @@
+.apk-diff-inputs, .apk-diff-results { margin-bottom: 20px; }
+.apk-input-grid, .apk-code-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.apk-input-grid { margin-top: 14px; }
+.apk-input { display: grid; gap: 7px; min-width: 0; font-size: 12px; color: #6f587e; }
+.apk-input-row { display: flex; align-items: center; gap: 9px; padding: 10px; border: 1px solid #e8e0ef; border-radius: 8px; background: #fbf9fe; }
+.apk-input-row > svg { flex: none; color: #8c70cd; }
+.apk-input-row > div { flex: 1; min-width: 0; }
+.apk-input-row strong, .apk-input-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apk-input-row small { color: #746985; margin-top: 3px; }
+.apk-mapping { margin-top: 15px; color: #6f587e; font-size: 12px; }
+.apk-mapping summary { cursor: pointer; width: fit-content; }
+.apk-mapping p { margin-top: 8px; }
+.apk-diff-inputs > footer { justify-content: flex-end; }
+.apk-diff-inputs > footer p { margin-right: auto; color: #655674; font-size: 12px; }
+.apk-feedback { display: flex; align-items: center; gap: 8px; color: #655674; }
+.apk-diff-inputs .connection-reply { margin-top: 12px; }
+.apk-diff-results > header { padding-bottom: 14px; margin-bottom: 14px; }
+.apk-diff-results > header p { overflow-wrap: anywhere; font-size: 12px; color: #655674; }
+.apk-result-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
+.apk-result-counts > div { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #ece5f4; border-radius: 7px; color: #6a587b; font-size: 12px; }
+.apk-result-counts strong { color: #3d3150; font-size: 20px; font-variant-numeric: tabular-nums; }
+.apk-result-scope { margin: 12px 0; font-size: 12px; color: #655674; line-height: 1.6; }
+.apk-result-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.apk-result-toolbar .search-box { flex: 1 1 160px; width: auto; }
+.apk-result-toolbar select { height: 35px; padding-inline: 8px; border: 1px solid #e8e0ef; background: #fff; border-radius: 7px; color: #6a627b; font-size: 12px; }
+.apk-tabs { display: flex; gap: 5px; }
+.apk-tabs [aria-pressed=true] { background: #eee7fb; color: #573d98; border-color: #d8c9f2; }
+.apk-result-list { margin: 0; padding: 0; list-style: none; border: 1px solid #ece5f4; border-radius: 8px; }
+.apk-result-list > li + li { border-top: 1px solid #ece5f4; }
+.apk-result-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+.apk-result-row > code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: #372d45; font-size: 12px; }
+.apk-result-row > small, .apk-result-row code small { color: #655674; font-size: 11px; }
+.apk-result-row code small { margin-left: 8px; }
+.apk-kind { flex: none; border-radius: 5px; padding: 3px 7px; background: #f1ebfc; color: #593b99; font-size: 11px; }
+.apk-kind[data-kind=added] { color: #20684f; background: #eaf6f0; }
+.apk-kind[data-kind=removed] { color: #a53442; background: #fdf0f2; }
+.apk-method-detail { padding: 10px 12px 12px; background: #fbf9fe; border-top: 1px solid #ece5f4; font-size: 12px; }
+.apk-method-detail > .apk-tabs { margin-bottom: 10px; }
+.apk-code-grid h3 { display: flex; align-items: baseline; gap: 9px; font-size: 12px; color: #493957; }
+.apk-code-grid small, .apk-raw-signature { color: #655674; overflow-wrap: anywhere; }
+.apk-code-grid pre { margin: 6px 0; padding: 10px; max-height: 420px; overflow: auto; border: 1px solid #e5ddec; border-radius: 6px; background: #f4f0f8; color: #28233a; font: 12px/1.55 Consolas, monospace; }
+.apk-code-grid .code-add { background: #d4f2df; }
+.apk-code-grid .code-remove { background: #f9dae4; }
+.apk-result-empty { padding: 18px 10px; color: #655674; font-size: 13px; }
+.apk-diff-results .table-footer { padding-inline: 0; }
+@media (max-width: 760px) {
+  .apk-input-grid, .apk-code-grid { grid-template-columns: 1fr; }
+  .apk-result-counts { grid-template-columns: repeat(2, 1fr); }
+}

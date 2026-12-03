@@ -1,0 +1,330 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Database } from 'lucide-react';
+import { DatabasePage } from './DatabasePages';
+import { DeviceLogs } from './DeviceLogs';
+import { InstallationPage } from './InstallationPage';
+import { FigmaConfigPage, VisualComparisonPage } from './VisualComparisonPage';
+import { PerformancePage } from './PerformancePage';
+import { ModelPage } from './ModelPage';
+import { ExplorationPage } from './ExplorationPage';
+import { SecurityPage } from './SecurityPage';
+import { SecurityConfigPage } from './SecurityConfigPage';
+import { MinioConfigPage } from './MinioConfigPage';
+import { RegressionPage } from './RegressionPage';
+import { ApkDiffPage } from './ApkDiffPage';
+import { createRoot } from 'react-dom/client';
+import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, Download, FileCode2, FileText, FolderOpen, GitCompareArrows, Images, Layers3, Loader2, MonitorSmartphone, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
+import type { AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
+import { findDevice, selectedDeviceIds } from '../shared/devices';
+import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
+import './style.css';
+
+declare const ANDROIDER_VERSION: string;
+const api = window.api;
+const statusText: Record<string, string> = { pending: '等待中', running: '执行中', passed: '通过', failed: '失败', cancelled: '已停止', skipped: '未执行', completed: '已完成' };
+const formatTime = (time: string) => new Date(time).toLocaleString('zh-CN', { hour12: false });
+const errorText = (error: any) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': Error: /, '');
+const localServiceNames = { postgres: 'PostgreSQL', mobsf: 'MobSF' } as const;
+type LocalService = keyof typeof localServiceNames;
+
+function Modal({ title, subtitle, wide, onClose, children, footer }: { title: string; subtitle?: string; wide?: boolean; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const onCloseRef = useRef(onClose); onCloseRef.current = onClose;
+  useEffect(() => { const dialog = ref.current!; dialog.showModal(); const cancel = (event: Event) => { event.preventDefault(); onCloseRef.current(); }; dialog.addEventListener('cancel', cancel); return () => { dialog.removeEventListener('cancel', cancel); dialog.close(); }; }, []);
+  return <dialog ref={ref} className={`modal ${wide ? 'wide' : ''}`}><header className="modal-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button className="icon-button" aria-label="关闭" onClick={onClose}><X size={20}/></button></header><div className="modal-body">{children}</div>{footer && <footer className="modal-footer">{footer}</footer>}</dialog>;
+}
+
+function App() {
+  const [state, setState] = useState<AppState>();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('androider.sidebarCollapsed') === 'true'; } catch { return false; } });
+  const [settingsExpanded, setSettingsExpanded] = useState(true);
+  const [page, setPage] = useState<'cases' | 'regression' | 'apk-diff' | 'visual' | 'installation' | 'security' | 'exploration' | 'performance' | 'models' | 'devices' | 'database' | 'minio-config' | 'security-config' | 'figma-config'>('cases');
+  const [explorationRun, setExplorationRun] = useState<StabilitySummary>();
+  const [securityRun, setSecurityRun] = useState<SecurityScan>();
+  const [deploying, setDeploying] = useState<Partial<Record<LocalService, boolean>>>({});
+  const [deploymentRevisions, setDeploymentRevisions] = useState<Partial<Record<LocalService, number>>>({});
+  const [toast, setToast] = useState<{ text: string; error?: boolean }>();
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [selectedDevices, setSelectedDevices] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('selectedDevices') || '[]'); } catch { return []; } });
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceError, setDeviceError] = useState('');
+  const deviceRequest = useRef<Promise<void> | null>(null);
+  const autoSelectDevice = useRef(true);
+  const [search, setSearch] = useState('');
+  const [selectedCases, setSelectedCases] = useState<number[]>([]);
+  const [pagination, setPagination] = useState(1);
+  const [editor, setEditor] = useState<TestCase | 'new' | 'import'>();
+  const [draftCase, setDraftCase] = useState({ name: '', steps: '', expected: '' });
+  const [savingCase, setSavingCase] = useState(false);
+  const [caseError, setCaseError] = useState('');
+  const [deleteCase, setDeleteCase] = useState<TestCase>();
+  const [generationOpen, setGenerationOpen] = useState(false);
+  const [requirement, setRequirement] = useState('');
+  const [requirementName, setRequirementName] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const generatingRef = useRef(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [prompt, setPrompt] = useState('');
+  const [runOpen, setRunOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [activeRun, setActiveRun] = useState<Run>();
+  const [image, setImage] = useState<{ title: string; src: string }>();
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const notice = (text: string, error = false) => setToast({ text, error });
+  async function deploy(service: LocalService) {
+    setDeploying(previous => ({ ...previous, [service]: true }));
+    try {
+      if (service === 'postgres') {
+        const database = await api.databaseDeploy();
+        setState(previous => previous && { ...previous, database });
+      } else await api.securityDeploy();
+      setDeploymentRevisions(previous => ({ ...previous, [service]: (previous[service] ?? 0) + 1 }));
+      notice(`本机 ${localServiceNames[service]} 已就绪，连接配置已保存。`);
+    } catch (error) { notice(errorText(error), true); }
+    finally { setDeploying(previous => ({ ...previous, [service]: false })); }
+  }
+  async function attempt<T,>(fn: () => Promise<T>): Promise<T | undefined> { try { return await fn(); } catch (error) { notice(errorText(error), true); } }
+  async function refreshState() { const next = await api.state(); setState(next); return next; }
+  function updateDevices(found: Device[]) {
+    setDevices(previous => JSON.stringify(previous) === JSON.stringify(found) ? previous : found);
+    setSelectedDevices(previous => {
+      const online = found.filter(device => device.state === 'device');
+      const selected = previous.length ? [...new Set(previous.map(id => findDevice(online, id)?.id ?? id))]
+        : autoSelectDevice.current && online.length === 1 ? [online[0].id] : [];
+      return previous.length === selected.length && previous.every((id, index) => id === selected[index]) ? previous : selected;
+    });
+  }
+  async function refreshDevices(showProgress = true) {
+    if (showProgress) setDeviceBusy(true);
+    try {
+      deviceRequest.current ??= api.devices().then(found => {
+        setDeviceError('');
+        updateDevices(found);
+      }).catch(error => {
+        setDeviceError(errorText(error));
+        updateDevices([]);
+        throw error;
+      }).finally(() => { deviceRequest.current = null; });
+      await deviceRequest.current;
+    } catch (error) { if (showProgress) notice(errorText(error), true); }
+    finally { if (showProgress) setDeviceBusy(false); }
+  }
+  useEffect(() => {
+    void attempt(async () => { const initial = await refreshState(); setRequirement(initial.project.requirement); setRequirementName(initial.project.requirementName); setPrompt(initial.prompt); });
+    return api.onRun(run => {
+      setActiveRun(run);
+      setState(previous => previous ? { ...previous, runs: [run, ...previous.runs.filter(r => r.id !== run.id)] } : previous);
+      if (run.status !== 'running') { void refreshState(); notice(run.status === 'cancelled' ? '测试已停止，报告已保存' : `测试结束：${run.results.filter(r => r.status === 'passed').length} 项通过，${run.results.filter(r => r.status === 'failed').length} 项失败`); }
+    });
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      await refreshDevices(false);
+      if (!stopped) timer = setTimeout(poll, 5000);
+    }
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, []);
+  useEffect(() => {
+    if (!['installation', 'performance', 'exploration', 'security', 'visual', 'devices'].includes(page)) return;
+    void refreshDevices();
+  }, [page]);
+  useEffect(() => { localStorage.setItem('selectedDevices', JSON.stringify(selectedDevices)); }, [selectedDevices]);
+  useEffect(() => { try { localStorage.setItem('androider.sidebarCollapsed', String(sidebarCollapsed)); } catch { /* Navigation remains usable when preferences cannot be saved. */ } }, [sidebarCollapsed]);
+  useEffect(() => {
+    let updated = false;
+    const unsubscribe = api.onStability(update => { if (update.session.purpose || !update.session.options.exploratory) return; updated = true; setExplorationRun(['starting', 'running', 'stopping'].includes(update.session.status) ? update.session : undefined); });
+    void api.stabilityState().then(next => { if (!updated) setExplorationRun(next.sessions.find(item => !item.purpose && item.options.exploratory && item.id === next.activeId)); }).catch(() => {});
+    return unsubscribe;
+  }, []);
+  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(undefined), toast.error ? 10000 : 4500); return () => clearTimeout(timer); }, [toast]);
+  useEffect(() => {
+    let updated = false;
+    const unsubscribe = api.onSecurity(record => {
+      updated = true; setSecurityRun(record.status === 'running' ? record : undefined);
+      if (record.status === 'completed') notice(`安全扫描已完成。高风险 ${record.counts.high} 项，警告 ${record.counts.warning} 项`);
+      if (record.status === 'partial') notice('安全扫描部分完成，可查看已保存的结果。');
+    });
+    void api.securityState().then(state => { if (!updated) setSecurityRun(state.scans.find(item => item.id === state.activeId)); }).catch(() => {});
+    return unsubscribe;
+  }, []);
+  useEffect(() => { setPagination(1); }, [search]);
+  useEffect(() => { if (['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page)) setSettingsExpanded(true); }, [page]);
+  if (!state) return <div className="loading"><Loader2 className="spin"/><p>正在打开测试工作台…</p>{toast && <p className="error-text">{toast.text}</p>}</div>;
+  const { project, settings, runs } = state;
+  const latestRun = activeRun || runs[0];
+  const running = latestRun?.status === 'running';
+  const readyDevices = devices.filter(d => d.state === 'device' && selectedDevices.includes(d.id));
+  const latestBatch = runs.find(r => r.kind === 'batch' && r.status !== 'running');
+  const filtered = project.cases.filter(c => `${c.id} ${c.name} ${c.steps} ${c.expected}`.toLowerCase().includes(search.toLowerCase()));
+  const pages = Math.max(1, Math.ceil(filtered.length / 30));
+  const visible = filtered.slice((Math.min(pagination, pages) - 1) * 30, Math.min(pagination, pages) * 30);
+  const lastCaseRun = (id: number) => runs.find(r => r.status !== 'running' && r.results.some(result => result.id === id));
+  const saveProject = async (next: Project) => { const saved = await api.saveProject(next); const nextState = await api.state(); setState(nextState); return saved; };
+  const openEditor = (item: TestCase | 'new' | 'import') => {
+    setCaseError(''); setEditor(item);
+    setDraftCase(typeof item === 'string' ? { name: '', steps: '', expected: '' } : { name: item.name, steps: item.steps, expected: item.expected });
+  };
+  const saveCase = async () => {
+    if (!editor || savingCase) return;
+    setCaseError(''); setSavingCase(true);
+    try {
+      if (!draftCase.name.trim()) throw new Error('请填写用例名称。');
+      if (!draftCase.steps.trim() || !draftCase.expected.trim()) throw new Error('请填写操作步骤和预期结果。');
+      const current = stateRef.current!.project;
+      const adding = typeof editor === 'string';
+      const item = { id: adding ? current.nextCaseId : editor.id, name: draftCase.name.trim(), steps: draftCase.steps.trim(), expected: draftCase.expected.trim() };
+      await saveProject({
+        ...current,
+        cases: adding ? [...current.cases, item] : current.cases.map(c => c.id === item.id ? item : c),
+        nextCaseId: adding ? item.id + 1 : current.nextCaseId
+      });
+      setEditor(undefined); notice(editor === 'import' ? '用例已导入' : '用例已保存');
+    } catch (cause) { setCaseError(errorText(cause)); }
+    finally { setSavingCase(false); }
+  };
+  const run = (ids: number[], kind: 'single' | 'batch') => attempt(async () => {
+    if (!ids.length) throw new Error('请先新增或生成测试用例。');
+    if (!readyDevices.length) { setPage('devices'); throw new Error('请先选择已连接的 MuMu 实例。'); }
+    if (!settings.model.model) { setPage('models'); throw new Error('请先配置支持图片输入的模型。'); }
+    setStarting(true);
+    try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
+  });
+  const saveRequirement = () => saveProject({ ...stateRef.current!.project, requirement, requirementName });
+  const generate = () => attempt(async () => {
+    if (!requirement.trim()) throw new Error('请导入需求文档，或在下方粘贴需求内容。');
+    if (!settings.model.model) { setGenerationOpen(false); setPage('models'); throw new Error('请先配置模型。'); }
+    await saveRequirement(); setGenerating(true); generatingRef.current = true;
+    try {
+      const generated = await api.generate(requirement);
+      const current = stateRef.current!.project;
+      const cases = generated.map((item, index) => ({ ...item, id: current.nextCaseId + index }));
+      await saveProject({ ...current, cases: [...current.cases, ...cases], nextCaseId: current.nextCaseId + cases.length });
+      setGenerationOpen(false); notice(`已生成 ${cases.length} 条用例，已追加到列表`);
+    } finally { setGenerating(false); generatingRef.current = false; }
+  });
+  const openPrompt = () => attempt(async () => { const next = await api.state(); setPrompt(next.prompt); setState(previous => previous ? { ...previous, prompt: next.prompt } : previous); setPromptOpen(true); });
+  return <div className="app-shell">
+    <aside id="workspace-navigation" aria-label="工作空间导航" aria-description={`点击空白处${sidebarCollapsed ? '展开' : '收起'}左侧栏；聚焦侧栏后也可按 Enter 或空格切换。`} tabIndex={0} className={`sidebar${sidebarCollapsed ? ' is-collapsed' : ''}`}
+      onClick={event => { if (event.target instanceof Element && (event.target === event.currentTarget || event.target.matches('.sidebar-spacer, nav, .settings-subnav'))) setSidebarCollapsed(previous => !previous); }}
+      onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); setSidebarCollapsed(previous => !previous); } }}>
+      <div className="brand" title={sidebarCollapsed ? 'Androider · 智能测试工作台' : undefined}><div className="brand-mark"><Layers3 size={23}/></div><div className="brand-copy"><strong>Androider</strong><small>智能测试工作台</small></div></div>
+      <div className="nav-label">工作空间</div>
+      <nav>
+        <button aria-label="测试用例" title={sidebarCollapsed ? `测试用例 · ${project.cases.length} 条` : undefined} aria-current={page === 'cases' ? 'page' : undefined} className={`nav-item ${page === 'cases' ? 'active' : ''}`} onClick={() => setPage('cases')}><ClipboardList size={19}/><span>测试用例</span><span className="nav-count">{project.cases.length}</span></button>
+        <button aria-label="录制回放" title={sidebarCollapsed ? "录制回放" : undefined} aria-current={page === "regression" ? "page" : undefined} className={"nav-item" + (page === "regression" ? " active" : "")} onClick={() => setPage("regression")}><RefreshCw size={19}/><span>录制回放</span></button>
+        <button aria-label="版本差异" title={sidebarCollapsed ? '版本差异' : undefined} aria-current={page === 'apk-diff' ? 'page' : undefined} className={`nav-item ${page === 'apk-diff' ? 'active' : ''}`} onClick={() => setPage('apk-diff')}><GitCompareArrows size={19}/><span>版本差异</span></button>
+        <button aria-label="安装升级" title={sidebarCollapsed ? '安装升级' : undefined} aria-current={page === 'installation' ? 'page' : undefined} className={`nav-item ${page === 'installation' ? 'active' : ''}`} onClick={() => setPage('installation')}><Download size={19}/><span>安装升级</span></button>
+        <button aria-label="安全扫描" title={sidebarCollapsed ? `安全扫描${securityRun ? ' · 扫描中' : ''}` : undefined} aria-current={page === 'security' ? 'page' : undefined} className={`nav-item ${page === 'security' ? 'active' : ''}`} onClick={() => setPage('security')}><ShieldAlert size={19}/><span>安全扫描</span>{securityRun && <span className="status-dot pulse"/>}</button>
+        <button aria-label="探索测试" title={sidebarCollapsed ? `探索测试${explorationRun ? ' · 测试中' : ''}` : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={`nav-item ${page === 'exploration' ? 'active' : ''}`} onClick={() => setPage('exploration')}><Search size={19}/><span>探索测试</span>{explorationRun && <span className="status-dot pulse"/>}</button>
+        <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
+        <button aria-label="页面对比" title={sidebarCollapsed ? '页面对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={`nav-item ${page === 'visual' ? 'active' : ''}`} onClick={() => setPage('visual')}><Images size={19}/><span>页面对比</span></button>
+        <button aria-label="项目设置" title={sidebarCollapsed ? `项目设置 · ${settingsExpanded ? '收起' : '展开'}` : undefined} className="nav-item settings-parent" aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(previous => !previous)}><Settings2 size={19}/><span>项目设置</span><ChevronDown size={15} className={settingsExpanded ? 'settings-arrow' : 'settings-arrow collapsed'}/></button>
+        {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma-config', label: 'Figma 连接配置', icon: PlugZap }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
+      </nav>
+      <div className="sidebar-spacer" title={`点击空白处${sidebarCollapsed ? '展开' : '收起'}左侧栏`}/>
+      <button className="storage-button" aria-label="打开数据目录" title={sidebarCollapsed ? '打开数据目录' : undefined} onClick={() => void attempt(() => api.openData())}><FolderOpen size={16}/><span>打开数据目录</span><ArrowRight size={14}/></button>
+      <div className="sidebar-foot"><span>Androider</span><span>v{ANDROIDER_VERSION}</span></div>
+    </aside>
+    <div className="workspace">
+      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'apk-diff': '版本差异', 'minio-config': 'MinIO 连接配置', visual: '页面对比', installation: '安装升级', security: '安全扫描', exploration: '探索测试', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置', 'figma-config': 'Figma 连接配置' }[page]}</span></div></div></header>
+      {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
+      {explorationRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>探索测试{explorationRun.status === 'starting' ? '准备中' : explorationRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{explorationRun.packageName} · {explorationRun.deviceId}</span><b>{explorationRun.steps} 个探索事件</b><button className="button" onClick={() => setPage('exploration')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
+      {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>APK 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
+      <main className="content">
+      {(state.credentialWarnings || []).map(warning => <div key={warning} className="error-banner credential-warning" role="alert">{warning}<button className="text-link" onClick={() => setPage('models')}>前往模型配置</button></div>)}
+      {state.database.config.enabled && !state.database.connected && state.database.error && <div className="error-banner credential-warning" role="alert">{state.database.error}<button className="text-link" onClick={() => setPage('database')}>前往数据库配置</button></div>}
+      {page === 'cases' && <>
+        {state.database.config.enabled && <div className="database-sync-strip"><span><Database size={14}/>{state.database.config.host} / {state.database.config.database}</span><button className="text-link" disabled={running} onClick={() => void attempt(async () => { const next = await api.databaseRefresh(); setState(next); setRequirement(next.project.requirement); setRequirementName(next.project.requirementName); setActiveRun(undefined); setSelectedCases([]); notice('已同步数据库中的最新用例和结果'); })}><RefreshCw size={13}/>同步数据</button></div>}
+        <div className="page-heading"><div><div className="eyebrow">TEST CASES</div><h1>测试用例</h1><p>从需求到验证，让 AI 处理重复工作。</p></div><button className="button subtle" onClick={() => void openPrompt()}><FileCode2 size={17}/>生成提示词 <span className="tiny-badge">MD</span></button></div>
+        <div className="overview-grid"><div className="stat-card"><span className="stat-icon purple"><ClipboardList size={21}/></span><div><span>测试用例</span><strong>{project.cases.length}<small>条</small></strong></div><span className="stat-note">随时编辑与新增</span></div><div className="stat-card"><span className="stat-icon blue"><MonitorSmartphone size={21}/></span><div><span>目标实例</span><strong>{readyDevices.length}<small>台</small></strong></div><button className="text-link stat-note" onClick={() => setPage('devices')}>管理连接 <ArrowRight size={13}/></button></div><div className="stat-card"><span className="stat-icon green"><CheckCircle2 size={21}/></span><div><span>最近批量通过</span><strong>{latestBatch ? latestBatch.results.filter(r => r.status === 'passed').length : '—'}<small>{latestBatch ? `/ ${latestBatch.results.length} 项` : '暂无运行'}</small></strong></div><span className="stat-note">每个实例独立验证</span></div></div>
+        <section className="case-panel">
+          <div className="panel-toolbar"><div className="toolbar-title"><h2>用例列表</h2><span className="count-pill">{project.cases.length}</span></div></div>
+          <div className="list-controls">
+            <div className="search-box"><Search size={17}/><input aria-label="搜索用例" placeholder="搜索编号、名称、操作步骤或预期结果" value={search} onChange={e => setSearch(e.target.value)}/>{search && <button aria-label="清除搜索" onClick={() => setSearch('')}><X size={14}/></button>}</div>
+            <div className="button-group">
+              {selectedCases.length > 0 && <button className="button" disabled={running || starting} onClick={() => void run(selectedCases, 'batch')}><Play size={14}/>执行选中 ({selectedCases.length})</button>}
+              <button className="button report-button" disabled={!latestBatch} title="查看最近一次批量报告" onClick={() => latestBatch && void attempt(() => api.openReport(latestBatch.id))}><FileText size={16}/>查看报告</button>
+              <button className="button primary" disabled={running || starting || !project.cases.length} onClick={() => void run(project.cases.map(c => c.id), 'batch')}>{starting ? <Loader2 size={15} className="spin"/> : <Play size={15} fill="currentColor"/>}运行全部</button>
+              <button className="button" onClick={() => openEditor('import')}><Upload size={16}/>导入用例</button>
+              <button className="button primary" onClick={() => openEditor('new')}><Plus size={16}/>新增用例</button>
+              <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例</button>
+            </div>
+          </div>
+          <div className="table-wrap"><table className="case-table"><thead><tr><th className="select-col"><input type="checkbox" aria-label="选择全部可见用例" disabled={!filtered.length} checked={filtered.length > 0 && filtered.every(c => selectedCases.includes(c.id))} onChange={e => setSelectedCases(e.target.checked ? Array.from(new Set([...selectedCases, ...filtered.map(c => c.id)])) : selectedCases.filter(id => !filtered.some(c => c.id === id)))}/></th><th className="number-col">用例编号</th><th className="name-col">用例名称</th><th>操作步骤</th><th className="expected-col">预期结果</th><th className="action-col">操作</th></tr></thead><tbody>{visible.map(testCase => { const previousRun = lastCaseRun(testCase.id); return <tr key={testCase.id}><td><input type="checkbox" aria-label={`选择用例 ${testCase.id}`} checked={selectedCases.includes(testCase.id)} onChange={e => setSelectedCases(e.target.checked ? [...selectedCases, testCase.id] : selectedCases.filter(id => id !== testCase.id))}/></td><td><span className="case-number">{String(testCase.id).padStart(3, '0')}</span></td><td><div className="case-name">{testCase.name}</div></td><td><div className="cell-text">{testCase.steps}</div></td><td><div className="cell-text expected-text">{testCase.expected}</div></td><td><div className="row-actions"><button disabled={running || starting} onClick={() => void run([testCase.id], 'single')}><Play size={13}/>执行</button><button onClick={() => openEditor(testCase)}><Pencil size={13}/>修改</button><button className="danger" onClick={() => setDeleteCase(testCase)}><Trash2 size={13}/>删除</button><button disabled={!previousRun} onClick={() => previousRun && void attempt(() => api.openReport(previousRun.id, testCase.id))}><FileText size={13}/>查看报告</button></div></td></tr>; })}</tbody></table>{!filtered.length && <div className="empty-state"><div className="empty-art"><ClipboardList size={31}/><span><Sparkles size={13}/></span></div><h3>{search ? '没有找到匹配的用例' : '从第一条测试用例开始'}</h3><p>{search ? '试试其他关键词，或清除搜索。' : '导入需求文档，交给 AI 生成；也可以手工编写。'}</p>{!search && <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例<ArrowRight size={15}/></button>}</div>}</div>
+          <div className="table-footer"><span>{selectedCases.length ? `已选择 ${selectedCases.length} 条` : `共 ${project.cases.length} 条用例`}{search && ` · 匹配 ${filtered.length} 条`}</span><div className="pagination"><span>每页 30 条</span><button aria-label="上一页" disabled={pagination <= 1} onClick={() => setPagination(pagination - 1)}><ChevronLeft size={16}/></button><span>{Math.min(pagination, pages)} / {pages}</span><button aria-label="下一页" disabled={pagination >= pages} onClick={() => setPagination(pagination + 1)}><ChevronRight size={16}/></button></div></div>
+        </section>
+        <div className="bottom-note"><span><FileCode2 size={15}/>提示词独立保存在 Markdown 文档中，修改后下次生成自动生效。</span>{latestRun && <button className="text-link" onClick={() => setRunOpen(true)}>{running ? <Loader2 size={14} className="spin"/> : <Activity size={14}/>} {running ? '查看执行进度' : '查看最近执行'}<ArrowRight size={13}/></button>}</div>
+      </>}
+      {page === 'visual' && <VisualComparisonPage cases={project.cases} devices={devices} preferredDevices={selectedDevices} preferredPackage={settings.packageName} busy={Boolean(running || explorationRun || securityRun?.deviceId)} configure={() => setPage('figma-config')}/>}
+       {page === 'figma-config' && <FigmaConfigPage/>}
+       {page === 'minio-config' && <MinioConfigPage/>}
+       {page === 'regression' && <RegressionPage devices={devices} preferred={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} configure={() => setPage('minio-config')}/>}
+      <div hidden={page !== 'apk-diff'}><ApkDiffPage/></div>
+      {page === 'installation' && <InstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} notice={notice}/>}
+      {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
+      {page === 'exploration' && <ExplorationPage otherRunning={Boolean(securityRun?.deviceId)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
+      {page === 'security' && <SecurityPage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} otherRunning={Boolean(running || explorationRun)} notice={notice} onConfigure={() => setPage('security-config')}/>}
+      {page === 'security-config' && <SecurityConfigPage key="mobsf" running={Boolean(securityRun)} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onDeploy={() => void deploy('mobsf')} notice={notice}/>}
+      {page === 'models' && <ModelPage initial={settings} migration={state.modelMigration} onSave={async next => { const saved = await api.saveSettings(next); await refreshState(); return saved; }} notice={notice}/>}
+      {page === 'devices' && <DevicePage devices={devices} selected={selectedDevices} setSelected={next => { autoSelectDevice.current = false; setSelectedDevices(next); }} busy={deviceBusy} connectionError={deviceError} refresh={refreshDevices} onDevices={updateDevices} settings={settings} saveSettings={async next => { const saved = await api.saveSettings(next); setState(previous => previous ? { ...previous, settings: saved } : previous); }} notice={notice} onImage={setImage}/>}
+      {page === 'database' && <DatabasePage state={state} deploying={!!deploying.postgres} deploymentRevision={deploymentRevisions.postgres ?? 0} onDeploy={() => void deploy('postgres')} onState={next => { setState(next); setRequirement(next.project.requirement); setRequirementName(next.project.requirementName); setActiveRun(undefined); }} notice={notice}/>}
+      </main>
+    </div>
+    {toast && <div role="status" className={`toast ${toast.error ? 'error' : ''}`}>{toast.error ? <XCircle size={19}/> : <CheckCircle2 size={19}/>}<span>{toast.text}</span><button aria-label="关闭提示" onClick={() => setToast(undefined)}><X size={16}/></button></div>}
+    {editor && <Modal title={editor === 'import' ? '导入用例' : editor === 'new' ? '新增用例' : `修改用例 #${editor.id}`} subtitle={editor === 'import' ? undefined : `用例编号 ${typeof editor === 'string' ? project.nextCaseId : editor.id} · 保存后可直接执行`} onClose={() => { if (!savingCase) setEditor(undefined); }} footer={<><button className="button" disabled={savingCase} onClick={() => setEditor(undefined)}>取消</button><button className="button primary" disabled={savingCase} onClick={() => void saveCase()}><Check size={16}/>{editor === 'import' ? '确认导入' : '保存用例'}</button></>}><label className="field">用例名称 <span>*</span><input aria-label="用例名称" disabled={savingCase} autoFocus required maxLength={100} placeholder="例如：正确账号密码登录" value={draftCase.name} onChange={e => setDraftCase({ ...draftCase, name: e.target.value })}/></label><label className="field">操作步骤 <span>*</span><textarea aria-label="操作步骤" disabled={savingCase} rows={9} placeholder={'1. 打开应用并进入目标页面\n2. 点击指定按钮\n3. 输入测试数据并提交'} value={draftCase.steps} onChange={e => setDraftCase({ ...draftCase, steps: e.target.value })}/></label><label className="field">预期结果 <span>*</span><textarea aria-label="预期结果" disabled={savingCase} rows={4} placeholder="描述操作完成后界面上可以观察到的结果" value={draftCase.expected} onChange={e => setDraftCase({ ...draftCase, expected: e.target.value })}/></label>{caseError && <p className="error-banner" role="alert">{caseError}</p>}</Modal>}
+    {deleteCase && <Modal title={`删除用例 #${deleteCase.id}`} subtitle="该用例将从列表中移除，其他用例编号保持不变。" onClose={() => setDeleteCase(undefined)} footer={<><button className="button" onClick={() => setDeleteCase(undefined)}>取消</button><button className="button danger-fill" onClick={() => void attempt(async () => { const current = stateRef.current!.project; await saveProject({ ...current, cases: current.cases.filter(c => c.id !== deleteCase.id) }); setSelectedCases(previous => previous.filter(id => id !== deleteCase.id)); setDeleteCase(undefined); notice('用例已删除'); })}>删除用例</button></>}><p className="case-name">{deleteCase.name}</p><p className="delete-preview">{deleteCase.steps}</p></Modal>}
+    {generationOpen && <Modal wide title="AI 生成测试用例" subtitle="读取需求文档，生成可编辑、可执行的 UI 测试用例；生成结果追加到现有列表。" onClose={() => { if (!generatingRef.current) { void attempt(saveRequirement); setGenerationOpen(false); } }} footer={<><span className="footer-hint"><ShieldCheck size={14}/>需求将发送到你配置的文本模型</span>{generating ? <button className="button" onClick={() => void api.cancelGeneration()}>取消生成</button> : <><button className="button" onClick={() => { void attempt(saveRequirement); setGenerationOpen(false); }}>保存草稿</button><button className="button primary" onClick={() => void generate()}><Sparkles size={16}/>开始生成</button></>}</>}><div className="upload-strip"><div className="file-icon"><FileText size={25}/></div><div><strong>{requirementName || '导入需求文档'}</strong><p>支持 .txt、.md、.docx、文字版 .pdf · 最大 30 MB</p></div><button className="button" disabled={generating} onClick={() => void attempt(async () => { const result = await api.importRequirement(); if (result) { setRequirement(result.text); setRequirementName(result.name); } })}><Upload size={15}/>选择文档</button></div><label className="field">需求内容 <span className="field-right">{requirement.length.toLocaleString()} 字符</span><textarea className="requirement-editor" disabled={generating} rows={13} placeholder="也可以直接将需求内容粘贴到这里…" value={requirement} onChange={e => { setRequirement(e.target.value); if (!requirementName) setRequirementName('手工输入需求'); }}/></label>{generating && <div className="generation-progress"><Loader2 className="spin" size={18}/><div><strong>AI 正在阅读需求并编写用例…</strong><p>本地模型速度取决于硬件和文档长度，请稍候。</p></div></div>}</Modal>}
+    {promptOpen && <Modal wide title="测试用例生成提示词" subtitle="这是实际使用的 Markdown 文件。你可以在这里修改，也可以用本地编辑器维护。" onClose={() => setPromptOpen(false)} footer={<><button className="button" onClick={() => void attempt(() => api.openPrompt())}><FolderOpen size={15}/>用本地编辑器打开</button><span className="spacer"/><button className="button primary" onClick={() => void attempt(async () => { await api.savePrompt(prompt); setPromptOpen(false); notice('提示词已保存，下次生成自动生效'); })}><Check size={16}/>保存提示词</button></>}><div className="path-note"><FileCode2 size={15}/>{state.promptPath}</div><textarea aria-label="生成提示词" className="code-editor" rows={20} value={prompt} onChange={e => setPrompt(e.target.value)}/></Modal>}
+    {runOpen && latestRun && <RunModal run={latestRun} onClose={() => setRunOpen(false)} onStop={() => void attempt(() => api.stopRun())} onReport={(id, deviceId) => void attempt(() => api.openReport(latestRun.id, id, deviceId))} onImage={(id, deviceId) => void attempt(async () => setImage({ title: `用例 #${id} · ${deviceId}`, src: await api.resultScreenshot(latestRun.id, id, deviceId) }))}/>}
+    {image && <Modal title={image.title} onClose={() => setImage(undefined)}><div className="image-preview"><img alt={image.title} src={image.src}/></div></Modal>}
+  </div>;
+}
+
+function DevicePage({ devices, selected, setSelected, busy, connectionError, refresh, onDevices, settings, saveSettings, notice, onImage }: { devices: Device[]; selected: string[]; setSelected: React.Dispatch<React.SetStateAction<string[]>>; busy: boolean; connectionError: string; refresh: () => Promise<void>; onDevices: (devices: Device[]) => void; settings: Settings; saveSettings: (settings: Settings) => Promise<void>; notice: (text: string, error?: boolean) => void; onImage: (image: { title: string; src: string }) => void }) {
+  const [address, setAddress] = useState('127.0.0.1:16384');
+  const [connecting, setConnecting] = useState(false);
+  const [snapshotBusy, setSnapshotBusy] = useState('');
+  const [logsDevice, setLogsDevice] = useState<Device>();
+  const [draft, setDraft] = useState(settings);
+  const selectedCount = selectedDeviceIds(devices, selected).length;
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">EMULATOR CONNECTIONS</div><h1>模拟器配置</h1><p>连接 MuMu 多开实例，并发验证不同机型。</p></div><button className="button primary" disabled={busy} onClick={() => void refresh()}><RefreshCw size={16} className={busy ? 'spin' : ''}/>检测模拟器</button></div>
+    <div className="info-banner"><MonitorSmartphone size={20}/><div><strong>启动 MuMu 后即可连接</strong><p>持续检测本机实例并自动重连。飞行模式阻断 ADB 时，会关闭该实例的飞行模式。</p></div><span className="tag">已内置 ADB</span></div>
+    {connectionError && <p className="error-text" role="status">{connectionError}</p>}
+    {devices.some(device => device.state === 'unauthorized') && <p className="error-text" role="status">请在待授权的 MuMu 实例中确认“允许 USB 调试”，Androider 会自动重连。</p>}
+    <section className="devices-section"><div className="section-heading"><h2>可用实例 <span className="count-pill">{devices.length}</span></h2><span>{selectedCount} 台已选中 · 每台执行完整的所选用例</span></div><div className="device-grid">{devices.map(device => <article key={device.id} className={`device-card ${selected.includes(device.id) ? 'selected' : ''}`}><label className="device-card-top"><span className="device-icon"><MonitorSmartphone size={29}/></span><input type="checkbox" aria-label={`选择实例 ${device.id}`} disabled={device.state !== 'device'} checked={selected.includes(device.id)} onChange={e => setSelected(previous => e.target.checked ? [...previous, device.id] : previous.filter(id => id !== device.id))}/></label><h3>{device.label}</h3><code>{device.id}</code><div className="device-card-bottom"><span className={`device-state ${device.state === 'device' ? 'online' : ''}`}><span/>{device.state === 'device' ? '已连接' : device.state === 'offline' ? '离线' : '待授权'}</span><div className="device-card-actions"><button className="text-link" disabled={device.state !== 'device' || !!snapshotBusy} onClick={() => { setSnapshotBusy(device.id); api.screenshot(device.id).then(src => onImage({ title: `实时截图 · ${device.id}`, src })).catch(error => notice(errorText(error), true)).finally(() => setSnapshotBusy('')); }}>{snapshotBusy === device.id ? <Loader2 size={14} className="spin"/> : <MonitorSmartphone size={14}/>}查看截图</button><button className="text-link" disabled={device.state !== 'device'} onClick={() => setLogsDevice(device)}><FileText size={14}/>查看运行日志</button></div></div></article>)}</div>{!devices.length && <div className="device-empty"><MonitorSmartphone size={35}/><h3>{busy ? '正在检测 MuMu 实例…' : '尚未连接到模拟器实例'}</h3><p>启动 MuMu 实例后，Androider 会自动尝试连接。<br/>使用自定义端口时，也可以在下方手工连接。</p></div>}</section>
+    <section className="config-card manual-connect"><div><h2>手工连接实例</h2><p>自动检测未找到时，填写 MuMu 实例的本机 ADB 地址。</p></div><div className="input-with-button"><input aria-label="ADB 地址" value={address} onChange={e => setAddress(e.target.value)} placeholder="127.0.0.1:16384"/><button className="button" disabled={connecting} onClick={() => { setConnecting(true); api.connect(address).then(found => { onDevices(found); const target = findDevice(found, address); if (target?.state === 'device') { setSelected(previous => selectedDeviceIds(found, [...previous, target.id])); notice('实例已连接并选中'); } }).catch(error => notice(errorText(error), true)).finally(() => setConnecting(false)); }}>{connecting ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}连接实例</button></div></section>
+    <section className="config-card execution-config"><header><span className="stat-icon purple"><Layers3 size={21}/></span><div><h2>执行设置</h2><p>多实例并行，同一实例内按用例顺序执行。</p></div></header><div className="execution-fields"><label className="field">最大并发实例数<input type="number" min={1} max={16} aria-label="最大并发实例数" value={draft.maxConcurrency} onChange={e => setDraft({ ...draft, maxConcurrency: Number(e.target.value) })}/><small>本地模型算力有限时可调低，范围 1–16。</small></label><label className="field">单条用例超时（秒）<input type="number" min={30} max={3600} value={draft.caseTimeout} onChange={e => setDraft({ ...draft, caseTimeout: Number(e.target.value) })}/><small>超时会终止该条用例，范围 30–3600。</small></label><label className="field">应用包名（可选）<input placeholder="com.example.app" value={draft.packageName} onChange={e => setDraft({ ...draft, packageName: e.target.value })}/><small>填写后每条用例开始时自动打开应用。</small></label></div><footer><label className="checkbox-label"><input type="checkbox" checked={draft.continueOnFailure} onChange={e => setDraft({ ...draft, continueOnFailure: e.target.checked })}/>用例失败后继续执行该实例的后续用例</label><button className="button primary" onClick={() => void saveSettings({ ...settings, maxConcurrency: draft.maxConcurrency, caseTimeout: draft.caseTimeout, packageName: draft.packageName, continueOnFailure: draft.continueOnFailure }).then(() => notice('执行设置已保存')).catch(error => notice(errorText(error), true))}><Check size={16}/>保存执行设置</button></footer></section>
+    {logsDevice && <Modal wide title="实例运行日志" subtitle={`${logsDevice.label} · ${logsDevice.id} · Android 运行日志`} onClose={() => setLogsDevice(undefined)} footer={<button className="button" onClick={() => setLogsDevice(undefined)}>关闭日志</button>}><DeviceLogs key={logsDevice.id} deviceId={logsDevice.id}/></Modal>}
+  </>;
+}
+
+function RunModal({ run, onClose, onStop, onReport, onImage }: { run: Run; onClose: () => void; onStop: () => void; onReport: (id?: number, deviceId?: string) => void; onImage: (id: number, deviceId: string) => void }) {
+  const [tab, setTab] = useState('results');
+  const logRef = useRef<HTMLPreElement>(null);
+  const followLogs = useRef(true);
+  useEffect(() => {
+    if (tab === 'logs' && followLogs.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [tab, run.logs]);
+  return <Modal wide title={run.status === 'running' ? '正在执行测试' : '最近一次执行'} subtitle={`${formatTime(run.startedAt)} · ${run.deviceIds.length} 个实例 · ${run.results.length} 项执行任务`} onClose={onClose} footer={<>
+    <span className="footer-hint">{run.status === 'running' ? '收起窗口后测试继续，可随时查看进度' : '仅保留最近报告，旧文件自动清理'}</span>
+    {run.status === 'running' ? <><button className="button" onClick={onClose}>收起</button><button className="button danger-fill" onClick={onStop}><Square size={14} fill="currentColor"/>停止全部</button></> : <button className="button primary" onClick={() => onReport()}><FileText size={16}/>查看报告</button>}
+  </>}>
+    <RunProgressSummary run={run} status={statusText[run.status]}/>
+    <div className="tabs"><button className={tab === 'results' ? 'selected' : ''} onClick={() => setTab('results')}>执行结果</button><button className={tab === 'logs' ? 'selected' : ''} onClick={() => { followLogs.current = true; setTab('logs'); }}>实时日志</button></div>
+    {(run.error || run.persistenceWarning) && <div className="error-banner" role="alert">{[run.error, run.persistenceWarning].filter(Boolean).join(' ')}</div>}
+    {tab === 'results' ? <div className="result-list">{run.results.map(result => <div className="result-row" key={`${result.deviceId}-${result.id}`}>
+      <span className={`result-icon ${result.status}`}>{result.status === 'running' ? <Loader2 size={18} className="spin"/> : result.status === 'passed' ? <CheckCircle2 size={18}/> : result.status === 'failed' ? <XCircle size={18}/> : <ClipboardList size={18}/>}</span>
+      <div className="result-description"><strong>用例 #{result.id} · {result.name || `用例 ${result.id}`}<code>{result.deviceId}</code></strong><p className={result.error ? 'error-text' : result.status === 'running' ? 'current-activity' : ''}>{result.error || (result.status === 'running' ? currentActivity(result) : result.steps.split('\n')[0])}</p></div>
+      <span className={`result-label ${result.status}`}>{statusText[result.status]}</span>
+      {result.screenshot && <button className="text-link" onClick={() => onImage(result.id, result.deviceId)}>截图</button>}
+      {result.report && <button className="text-link" onClick={() => onReport(result.id, result.deviceId)}>Midscene 报告</button>}
+    </div>)}</div> : <pre ref={logRef} className="log-view" onScroll={event => { const element = event.currentTarget; followLogs.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; }}>{run.logs.join('\n') || '等待执行日志…'}</pre>}
+  </Modal>;
+}
+
+createRoot(document.getElementById('root')!).render(<App/>);

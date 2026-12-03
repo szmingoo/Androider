@@ -1,0 +1,14 @@
+node_modules/
+dist/
+release/
+tools/platform-tools/
+tools/android-build/
+tools/kea2-runtime/
+tools/apk-diff-build/
+tools/apk-diff-runtime/
+tools/*.zip
+.test-data/
+test-results/
+*.log
+Androider-data/
+.env

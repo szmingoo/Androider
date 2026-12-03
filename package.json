@@ -1,0 +1,155 @@
+{
+  "name": "androider",
+  "version": "1.0.31",
+  "description": "Androider AI-powered Android automation testing studio",
+  "main": "dist/main.cjs",
+  "author": "Androider",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/prepare-apk-diff.mjs && node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "node tests/electron-smoke.mjs",
+    "test:progress": "node tests/progress-smoke.mjs",
+    "test:regression": "node tests/regression-smoke.mjs",
+    "test:apk-diff": "node tests/apk-diff-smoke.mjs",
+    "test:logs": "node tests/device-logs-smoke.mjs",
+    "test:performance": "node tests/performance-smoke.mjs",
+    "test:stability": "node tests/stability-smoke.mjs",
+    "test:stability:recovery": "node tests/stability-recovery.mjs",
+    "prepare:kea2": "node scripts/prepare-kea2.mjs",
+    "pack": "npm run pack:installer",
+    "prepare:adb": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-adb.ps1",
+    "setup:db": "node scripts/setup-db.mjs",
+    "pack:installer": "npm run prepare:kea2 && npm run build && electron-builder --win nsis --x64 --publish never",
+    "pack:portable": "npm run prepare:kea2 && npm run build && electron-builder --win portable --x64",
+    "test:stability:repeat": "node tests/stability-repeat-smoke.mjs",
+    "test:stability:long": "node tests/stability-long-smoke.mjs",
+    "test:stability:rules": "node tests/stability-rules-smoke.mjs",
+    "test:stability:screenshots": "node tests/stability-screenshots-smoke.mjs",
+    "test:security": "node tests/security-smoke.mjs",
+    "setup:security": "powershell -NoProfile -File scripts/setup-mobsf.ps1"
+  },
+  "dependencies": {
+    "@midscene/android": "1.18.2",
+    "diff": "9.0.0",
+    "lucide-react": "1.80.0",
+    "mammoth": "1.11.0",
+    "minio": "8.0.7",
+    "pdfjs-dist": "6.5.438",
+    "pg": "^8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "yaml": "2.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.27.0",
+    "playwright": "^1.58.0",
+    "sharp": "^0.35.5",
+    "typescript": "^5.9.0"
+  },
+  "build": {
+    "appId": "cn.androider.teststudio",
+    "productName": "Androider",
+    "artifactName": "Androider-${version}-win-x64.${ext}",
+    "compression": "store",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "docker-compose.yml",
+        "to": "security-service/docker-compose.yml"
+      },
+      {
+        "from": "docker-compose.mobsf.yml",
+        "to": "security-service/docker-compose.mobsf.yml"
+      },
+      {
+        "from": "docker-compose.minio.yml",
+        "to": "security-service/docker-compose.minio.yml"
+      },
+      {
+        "from": "scripts/setup-mobsf.ps1",
+        "to": "security-service/scripts/setup-mobsf.ps1"
+      },
+      {
+        "from": "docs/mobsf-setup.html",
+        "to": "security-service/index.html"
+      },
+      {
+        "from": "tools/platform-tools",
+        "to": "platform-tools",
+        "filter": [
+          "adb.exe",
+          "AdbWinApi.dll",
+          "AdbWinUsbApi.dll",
+          "NOTICE.txt",
+          "source.properties"
+        ]
+      },
+      {
+        "from": "tools/kea2-runtime",
+        "to": "kea2-runtime",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!Scripts/**"
+        ]
+      },
+      {
+        "from": "prompts",
+        "to": "prompts"
+      },
+      {
+        "from": "tools/apk-diff-runtime",
+        "to": "apk-diff-runtime"
+      },
+      {
+        "from": "database",
+        "to": "database"
+      },
+      {
+        "from": "release/数据库初始化.sql",
+        "to": "数据库初始化.sql"
+      }
+    ],
+    "asarUnpack": [
+      "**/*.node",
+      "**/vendor/**",
+      "**/@midscene/android/**",
+      "**/appium-adb/**",
+      "**/pdfjs-dist/**"
+    ],
+    "npmRebuild": false,
+    "nsis": {
+      "artifactName": "Androider-${version}-Setup-x64.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "unpackDirName": true
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signExecutable": false,
+      "icon": "assets/icon.ico"
+    }
+  }
+}
