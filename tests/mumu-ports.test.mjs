@@ -14,7 +14,7 @@ async function load(source, name) {
   await build({ entryPoints: [source], outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external' });
   return import(pathToFileURL(outfile).href);
 }
-const { vmConfigAddress, legacyAddresses, repairMumuConfigs } = await load('src/main/mumu-ports.ts', 'ports');
+const { vmConfigAddress, legacyAddresses, repairMumuConfigs, listMumuInstances, setMumuPower } = await load('src/main/mumu-ports.ts', 'ports');
 const { discoverDevices } = await load('src/main/adb.ts', 'adb-discovery');
 const { restoreTestLabForwarding } = await load('src/main/testlab-connection.ts', 'testlab-connection');
 
@@ -24,6 +24,58 @@ test('the VM config and legacy fallbacks provide local ADB addresses', () => {
   assert.equal(vmConfigAddress({ vm: { nat: { port_forward: { adb: { host_port: '70000' } } } } }), undefined);
   assert.ok(legacyAddresses().includes('127.0.0.1:16384'));
   assert.ok(legacyAddresses().includes('127.0.0.1:5555'));
+});
+
+test('lists stopped MuMu instances and powers only the selected instance', async t => {
+  if (process.platform !== 'win32') return t.skip('MuMu Manager for Windows');
+  const root = fs.mkdtempSync(path.join(directory, 'mumu-power-'));
+  const manager = path.join(root, 'nx_main', 'MuMuManager.exe');
+  fs.mkdirSync(path.dirname(manager));
+  fs.writeFileSync(manager, '');
+  const operations = [];
+  const instances = {
+    '0': { index: '0', name: 'Stopped handset', android_version: '12.0', is_process_started: false, is_android_started: false },
+    '1': { index: '1', name: 'Running handset', android_version: '15.0', adb_port: 16416, is_process_started: true, is_android_started: true }
+  };
+  let failed = false;
+  t.mock.method(childProcess, 'execFile', (file, args, _options, callback) => {
+    const reply = out => queueMicrotask(() => callback(null, out, ''));
+    if (String(file).endsWith('reg.exe')) return reply(`    InstallLocation    REG_SZ    ${root}\r\n`);
+    if (file === manager && args[0] === 'info') return reply(JSON.stringify(args[2] === 'all' ? instances : instances[args[2]]));
+    if (file === manager && args[0] === 'control') {
+      operations.push(args.slice(2));
+      if (failed) return reply(JSON.stringify({ [args[2]]: { errcode: 42, errmsg: 'Could not power off' } }));
+      instances[args[2]].is_process_started = args[3] === 'launch';
+      return reply(JSON.stringify({ [args[2]]: { errcode: 0 } }));
+    }
+    if (args[0] === 'connect') operations.push(args);
+    return reply('');
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+  assert.deepEqual((await listMumuInstances()).map(({ name, state }) => ({ name, state })), [
+    { name: 'Stopped handset', state: 'stopped' }, { name: 'Running handset', state: 'running' }
+  ]);
+  await discoverDevices('adb');
+  assert.ok(!operations.some(args => args[0] === 'connect' && args[1] === '127.0.0.1:16384'));
+  operations.length = 0;
+  const launch = setMumuPower('0', true);
+  assert.equal(setMumuPower('0', true), launch);
+  assert.throws(() => setMumuPower('0', false), /正在开关机/);
+  await launch;
+  assert.equal((await listMumuInstances())[0].state, 'starting');
+  instances['0'].is_android_started = true;
+  await setMumuPower('0', true);
+  await setMumuPower('1', true);
+  assert.throws(() => setMumuPower('all', false), /编号无效/);
+  failed = true;
+  await assert.rejects(setMumuPower('0', false), /42.*Could not power off/);
+  failed = false;
+  instances['0'].is_android_started = false;
+  await setMumuPower('0', false);
+  assert.deepEqual(operations, [['0', 'launch'], ['0', 'shutdown'], ['0', 'shutdown']]);
+  assert.deepEqual((await listMumuInstances()).map(instance => instance.state), ['stopped', 'running']);
 });
 
 test('detection connects to the live MuMu ports instead of a fixed 16384 sweep', async t => {

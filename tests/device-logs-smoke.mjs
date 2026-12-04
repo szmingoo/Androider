@@ -17,6 +17,8 @@ try {
   await page.getByRole('heading', { name: '测试用例', exact: true }).waitFor();
   await app.evaluate(({ ipcMain }) => {
     globalThis.logTest = { calls: [], fail: false, delayFirst: false };
+    ipcMain.removeHandler('devices:mumu-instances');
+    ipcMain.handle('devices:mumu-instances', () => []);
     ipcMain.removeHandler('devices');
     ipcMain.handle('devices', () => [
       { id: '127.0.0.1:16384', label: 'MuMu 实例一', state: 'device' },

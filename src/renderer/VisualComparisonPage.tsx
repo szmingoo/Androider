@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Download, Eye, EyeOff, History, Image as ImageIcon, Loader2, Play, Settings2, Square, Trash2 } from 'lucide-react';
 import { selectedDeviceIds } from '../shared/devices';
 import type { Device, FigmaConnection, InstalledApplication, TestCase, VisualComparison, VisualImage } from '../shared/types';
+import { legacyPixelWarning } from '../shared/visual-comparison';
 import { PackagePicker } from './PackagePicker';
 
 const api = window.api;
@@ -10,6 +11,10 @@ const statusLabels: Record<VisualComparison['status'], string> = {
   completed: '对比完成', failed: '对比失败', stopped: '已停止'
 };
 const inProgress = (record: VisualComparison) => ['design', 'running', 'comparing'].includes(record.status);
+const canDownloadReport = (record: VisualComparison) => !inProgress(record) && Boolean(record.reportReady || record.result || record.status === 'failed');
+const recordStatusLabel = (record: VisualComparison) => record.status === 'completed' && record.modelStatus === 'failed'
+  ? '实测结束 · 模型分析失败' : record.status === 'completed' && record.result?.pixel?.alignment?.mode === 'unavailable'
+    ? '无法进行像素对比' : statusLabels[record.status];
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': Error: /, '');
 const imageLabels: Record<VisualImage, string> = { design: 'Figma 画板', screenshot: '设备截图', difference: '按比例差异图', heatmap: '像素差异热力图' };
 const imageKeys = Object.keys(imageLabels) as VisualImage[];
@@ -83,20 +88,20 @@ const categoryLabels: Record<string, string> = {
 const severityLabels: Record<string, string> = { high: '严重', medium: '一般', low: '轻微' };
 const metricLabels: Record<string, string> = { x: '横向位置', y: '纵向位置', width: '宽度', height: '高度', text: '文字内容', fontSize: '字号', fontFamily: '字体', color: '颜色', clickable: '可点击状态', enabled: '启用状态' };
 
-function VisualAnalysis({ analysis, record, onOpenFrame }: { analysis: NonNullable<VisualComparison['result']>; record: VisualComparison; onOpenFrame: (url: string) => void }) {
+function VisualAnalysis({ analysis, record, hidePixels, onOpenFrame }: { analysis: NonNullable<VisualComparison['result']>; record: VisualComparison; hidePixels: boolean; onOpenFrame: (url: string) => void }) {
   const [filter, setFilter] = useState<'all' | 'high' | 'medium' | 'low'>('all');
   const [tab, setTab] = useState<'issues' | 'measurements' | 'pixels'>('issues');
   const issues = filter === 'all' ? analysis.issues : analysis.issues.filter(issue => issue.severity === filter);
-  const pixel = analysis.pixel;
+  const pixel = hidePixels ? null : analysis.pixel;
   return <>
     <div className="visual-summary"><div><strong>对比结论 · {analysis.issues.length} 项差异</strong><span>严重 {analysis.counts.high} · 一般 {analysis.counts.medium} · 轻微 {analysis.counts.low}</span></div>
       <p>{analysis.summary}</p>
-      <small>{analysis.limitation} · 模型：{analysis.modelName}</small></div>
+      <small>{analysis.limitation}{analysis.modelName ? ` · 模型：${analysis.modelName}` : ''}</small></div>
     {analysis.warnings.map((warning, index) => <p key={index} className="error-banner" role="status">{warning}</p>)}
     <div className="visual-tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'issues'} className={tab === 'issues' ? 'active' : ''} onClick={() => setTab('issues')}>差异详情（{analysis.issues.length}）</button>
       <button role="tab" aria-selected={tab === 'measurements'} className={tab === 'measurements' ? 'active' : ''} onClick={() => setTab('measurements')}>视图实测（{analysis.measurements.length}）</button>
-      <button role="tab" aria-selected={tab === 'pixels'} className={tab === 'pixels' ? 'active' : ''} onClick={() => setTab('pixels')}>像素与 SSIM</button>
+      {!hidePixels && <button role="tab" aria-selected={tab === 'pixels'} className={tab === 'pixels' ? 'active' : ''} onClick={() => setTab('pixels')}>像素与 SSIM</button>}
     </div>
     {tab === 'issues' && <>
       <div className="visual-filter" aria-label="按严重程度筛选">
@@ -120,10 +125,11 @@ function VisualAnalysis({ analysis, record, onOpenFrame }: { analysis: NonNullab
       <tbody>{analysis.measurements.map((measurement, index) => <tr key={index}><td>{measurement.name}<br/><small>{measurement.selector}</small></td><td>{measurement.property}</td><td>{measurement.expected}</td><td>{measurement.actual}</td><td>{measurement.passed ? '一致' : `差异 ${measurement.delta}`}</td></tr>)}</tbody>
     </table></div> : <p>没有可实测的匹配控件，结果以视觉模型判断为主。</p>)}
     {tab === 'pixels' && pixel && <div className="visual-pixels">
-      <p>整图差异 <strong>{pixel.diffPercent === null ? '—' : `${pixel.diffPercent.toFixed(2)}%`}</strong> · SSIM <strong>{pixel.ssim === null ? '—' : pixel.ssim.toFixed(4)}</strong> · 颜色容差 {pixel.colorThreshold}/255 · {pixel.comparedPixels} 个可比较像素</p>
+      <p>{pixel.alignment ? '可比区域差异' : '整图差异'} <strong>{pixel.diffPercent === null ? '—' : `${pixel.diffPercent.toFixed(2)}%`}</strong> · SSIM <strong>{pixel.ssim === null ? '—' : pixel.ssim.toFixed(4)}</strong> · 颜色容差 {pixel.colorThreshold}/255 · {pixel.comparedPixels} 个可比较像素</p>
+      {pixel.alignment && pixel.alignment.mode !== 'unavailable' && <p>{pixel.alignment.mode === 'app-window' ? '应用窗口' : '设备画面'}等比对齐 · 覆盖画板 {pixel.alignment.designCoverage.toFixed(1)}% · 覆盖截图 {pixel.alignment.screenshotCoverage.toFixed(1)}%</p>}
       {pixel.warnings.map((warning, index) => <p key={index} className="error-banner" role="status">{warning}</p>)}
-      <div className="visual-table"><table><thead><tr><th scope="col">区域</th><th scope="col">差异比例</th><th scope="col">SSIM</th><th scope="col">可比较像素</th></tr></thead>
-        <tbody>{pixel.regions.map(region => <tr key={region.id}><td>{region.name}</td><td>{region.diffPercent === null ? '—' : `${region.diffPercent.toFixed(2)}%`}</td><td>{region.ssim === null ? '—' : region.ssim.toFixed(4)}</td><td>{region.compared}</td></tr>)}</tbody></table></div>
+      {pixel.regions.length > 0 && <div className="visual-table"><table><thead><tr><th scope="col">区域</th><th scope="col">差异比例</th><th scope="col">SSIM</th><th scope="col">可比较像素</th></tr></thead>
+        <tbody>{pixel.regions.map(region => <tr key={region.id}><td>{region.name}</td><td>{region.diffPercent === null ? '—' : `${region.diffPercent.toFixed(2)}%`}</td><td>{region.ssim === null ? '—' : region.ssim.toFixed(4)}</td><td>{region.compared}</td></tr>)}</tbody></table></div>}
     </div>}
   </>;
 }
@@ -158,6 +164,9 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
   const lastHistoryPage = Math.max(0, Math.ceil(records.length / historyPageSize) - 1);
   const visibleHistoryPage = Math.min(historyPage, lastHistoryPage);
   const resultId = result?.id, progress = result?.status;
+  const alignment = result?.result?.pixel?.alignment;
+  const pixelWarning = result && legacyPixelWarning(result);
+  const evidenceReady = Boolean(result?.result);
   const imageMap = images && images.id === resultId ? images.items : undefined;
   const disabled = pending || Boolean(current);
   const hint = !configured ? '请先保存 Figma 访问令牌' : current ? statusLabels[current.status] : busy ? '另一项测试正在运行'
@@ -191,7 +200,7 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
     setPreview(undefined);
     if (!resultId || progress === 'design') return;
     let alive = true;
-    const requested = progress === 'running' || progress === 'comparing' ? (['design'] as const) : imageKeys;
+    const requested = progress === 'running' || (progress === 'comparing' && !evidenceReady) ? (['design'] as const) : imageKeys;
     void Promise.allSettled(requested.map(name => api.visualImage(resultId, name))).then(replies => {
       if (!alive) return;
       const items: Partial<Record<VisualImage, string>> = {};
@@ -202,7 +211,7 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
       setImages({ id: resultId, items });
     });
     return () => { alive = false; };
-  }, [resultId, progress]);
+  }, [resultId, progress, evidenceReady]);
   async function perform(action: () => Promise<void>) {
     setPending(true); setError('');
     try { await action(); }
@@ -254,15 +263,23 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
       {!recordsLoaded ? <p role="status">正在读取历史记录…</p> : !records.length ? <p>暂无 页面对比记录。</p> : <>
         <div className="visual-history-table"><table>
           <thead><tr><th scope="col">测试时间</th><th scope="col">用例</th><th scope="col">设备</th><th scope="col">Figma 画板</th><th scope="col">状态</th><th scope="col">像素差异</th><th scope="col">操作</th></tr></thead>
-          <tbody>{records.slice(visibleHistoryPage * historyPageSize, (visibleHistoryPage + 1) * historyPageSize).map(record => <tr key={record.id} className={record.id === selectedId ? 'selected' : undefined}>
-            <td><time dateTime={record.startedAt}>{new Date(record.startedAt).toLocaleString('zh-CN')}</time></td>
-            <td>#{record.caseId} · {record.caseName}</td>
-            <td>{record.deviceLabel}</td>
-            <td><button className="text-link" title={record.figmaUrl} onClick={() => openFrame(record.figmaUrl)}>{frameLabel(record.figmaUrl)}</button></td>
-            <td>{statusLabels[record.status]}</td>
-            <td>{record.differencePercent === undefined ? '—' : `${record.differencePercent.toFixed(2)}%`}</td>
-            <td><button className="button" aria-controls="visual-detail" aria-pressed={record.id === selectedId} onClick={() => setSelectedId(record.id)}>查看详情</button></td>
-          </tr>)}</tbody>
+          <tbody>{records.slice(visibleHistoryPage * historyPageSize, (visibleHistoryPage + 1) * historyPageSize).map(record => {
+            const warning = legacyPixelWarning(record);
+            const score = warning ? undefined : record.differencePercent;
+            const scoreHint = score === undefined ? warning : record.result?.pixel?.alignment ? '按对齐后的可比区域计算' : '按旧版比例缩放口径计算';
+            return <tr key={record.id} className={record.id === selectedId ? 'selected' : undefined}>
+              <td><time dateTime={record.startedAt}>{new Date(record.startedAt).toLocaleString('zh-CN')}</time></td>
+              <td>#{record.caseId} · {record.caseName}</td>
+              <td>{record.deviceLabel}</td>
+              <td><button className="text-link" title={record.figmaUrl} onClick={() => openFrame(record.figmaUrl)}>{frameLabel(record.figmaUrl)}</button></td>
+              <td>{recordStatusLabel(record)}</td>
+              <td title={scoreHint}>{score === undefined ? '—' : `${score.toFixed(2)}%`}</td>
+              <td><div className="button-group">
+                <button className="button" aria-controls="visual-detail" aria-pressed={record.id === selectedId} onClick={() => setSelectedId(record.id)}>查看详情</button>
+                {canDownloadReport(record) && <button className="button" disabled={pending} onClick={() => void perform(() => api.visualReport(record.id))}><Download size={15}/>下载报告</button>}
+              </div></td>
+            </tr>;
+          })}</tbody>
         </table></div>
         {lastHistoryPage > 0 && <footer><span>共 {records.length} 条 · 第 {visibleHistoryPage + 1}/{lastHistoryPage + 1} 页</span>
           <div className="button-group">
@@ -272,21 +289,23 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
       </>}
     </section>}
     {result && <section className="config-card visual-result" id="visual-detail" aria-label="对比详情">
-        <div className="visual-result-title"><div><h2>#{result.caseId} · {result.caseName}</h2><p>{result.deviceLabel}{result.packageName && <> · <code>{result.packageName}</code></>} · {statusLabels[result.status]} · <button className="text-link" title={result.figmaUrl} onClick={() => openFrame(result.figmaUrl)}>{frameLabel(result.figmaUrl)}</button></p></div>
+        <div className="visual-result-title"><div><h2>#{result.caseId} · {result.caseName}</h2><p>{result.deviceLabel}{result.packageName && <> · <code>{result.packageName}</code></>} · {recordStatusLabel(result)} · <button className="text-link" title={result.figmaUrl} onClick={() => openFrame(result.figmaUrl)}>{frameLabel(result.figmaUrl)}</button></p></div>
           <div className="button-group">
-            {result.differencePercent !== undefined && <strong>像素差异 {result.differencePercent.toFixed(2)}%</strong>}
-            {result.reportReady && <button className="button" disabled={pending} onClick={() => void perform(() => api.visualReport(result.id))}><Download size={15}/>下载报告</button>}
+            {!pixelWarning && result.differencePercent !== undefined && <strong>像素差异 {result.differencePercent.toFixed(2)}%</strong>}
+            {canDownloadReport(result) && <button className="button" disabled={pending} onClick={() => void perform(() => api.visualReport(result.id))}><Download size={15}/>下载报告</button>}
           </div></div>
         <div className="visual-frame-link"><span>Figma 画板链接</span><code>{result.figmaUrl}</code><button className="text-link" type="button" onClick={() => openFrame(result.figmaUrl)}>打开画板</button></div>
         {result.caseError && <p className="error-banner" role="alert">用例执行失败，截图可能来自失败步骤。{result.caseError}</p>}
         {result.error && <p className="error-banner" role="alert">{result.error}</p>}
-        {result.result && <VisualAnalysis record={result} analysis={result.result} onOpenFrame={openFrame}/>}
-        {imageMap && <div className="visual-images">{imageKeys.map(name => <figure key={name}>
-          <figcaption>{imageLabelFor(name, result)}<small>{name === 'design' ? result.result?.designSize || result.designSize : name === 'screenshot' ? result.result?.screenshotSize || result.screenshotSize : ''}</small></figcaption>
+        {result.modelStatus === 'pending' && <p role="status">实测结果已保存，正在进行模型分析…</p>}
+        {result.modelError && <p className="error-banner" role="status">模型分析失败，已保留实测结果。{result.modelError}</p>}
+        {pixelWarning && <p role="status">{pixelWarning}</p>}
+        {result.result && <VisualAnalysis key={result.id} record={result} analysis={result.result} hidePixels={Boolean(pixelWarning)} onOpenFrame={openFrame}/>}
+        {imageMap && <div className="visual-images">{imageKeys.filter(name => name === 'design' || name === 'screenshot' || (!pixelWarning && (!alignment || (name === 'heatmap' && alignment.mode !== 'unavailable')))).map(name => <figure key={name}>
+          <figcaption>{imageLabelFor(name, result)}<small>{name === 'design' ? result.result?.designSize || result.designSize : name === 'screenshot' ? result.result?.screenshotSize || result.screenshotSize : name === 'heatmap' && alignment ? '仅显示对齐后的可比区域' : ''}</small></figcaption>
           {imageMap[name] ? <button type="button" className="visual-image" onClick={() => setPreview(name)} aria-label={'放大' + imageLabelFor(name, result)}><img src={imageMap[name]} alt={imageLabelFor(name, result)}/></button>
             : <div className="visual-image-placeholder"><ImageIcon size={22}/>暂无图片</div>}
         </figure>)}</div>}
-        {result.runId && <button className="button" onClick={() => void perform(() => api.openReport(result.runId!, result.caseId, result.deviceId))}>查看用例报告</button>}
     </section>}
     {preview && imageMap?.[preview] && <div className="visual-preview" onClick={() => setPreview(undefined)}>
       <button className="button" onClick={() => setPreview(undefined)} autoFocus onKeyDown={event => { if (event.key === 'Escape') setPreview(undefined); }}>关闭预览</button>

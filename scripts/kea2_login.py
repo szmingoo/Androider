@@ -94,12 +94,6 @@ class LoginScreen:
         # (password-only or account-only), or a masked field without a hint.
         return bool(self.credential_fields)
 
-    def value_of(self, field):
-        value = field.get("text", "").strip()
-        # Some dumps echo the hint into text; that is not a user-entered value.
-        return "" if value == field.get("hint", "").strip() else value
-
-
 class LoginGuide:
     def __init__(self, package, username, password, report=None):
         self.package = package
@@ -176,22 +170,33 @@ class LoginGuide:
     @staticmethod
     def write(device, screen, field, value):
         keys = {name: field.get(attr) for name, attr in
-                (("resourceId", "resource-id"), ("className", "class"), ("text", "text"), ("description", "content-desc"))
+                (("resourceId", "resource-id"), ("className", "class"))
                 if field.get(attr)}
-        attrs = {"resourceId": "resource-id", "className": "class", "text": "text", "description": "content-desc"}
+        attrs = {"resourceId": "resource-id", "className": "class"}
         package = screen.nodes[0].get("package")
+
+        def replace(target):
+            return target.set_text("", timeout=0) is not False and target.set_text(value, timeout=0) is not False
+
         if keys and sum(all(node.get(attrs[key]) == expected for key, expected in keys.items()) for node in screen.nodes) == 1:
-            device(packageName=package, **keys).set_text(value, timeout=0)
-            return True
+            try:
+                if replace(device(packageName=package, **keys)):
+                    return True
+            except Exception:
+                pass
         try:
             LoginGuide.tap(device, field, LoginGuide.display_id(device, package))
-            if hasattr(device, "send_keys"):
-                device.send_keys(value)
-            else:
-                device(packageName=package, focused="true").set_text(value, timeout=0)
-            return True
+            focused = device(packageName=package, focused=True, **keys)
+            try:
+                if replace(focused):
+                    return True
+            except Exception:
+                pass
+            if hasattr(device, "send_keys") and focused.exists(timeout=0):
+                return device.send_keys(value, clear=True) is not False
         except Exception:
-            return False
+            pass
+        return False
 
     def finish(self, status, reason=None):
         self.done = True
@@ -215,7 +220,15 @@ class LoginGuide:
             return
         self.ready_ticks += 1
         if self.ready_ticks >= 5:
-            self.finish("skipped", "已处于登录状态")
+            self.finish("skipped", "未发现登录表单")
+
+    def timeout_reason(self):
+        return {
+            "fill_account": "无法清空并填写账号输入框",
+            "fill_password": "无法清空并填写密码输入框",
+            "submit": "未能提交登录表单",
+            "verify": "提交后未能确认登录结果",
+        }.get(self.phase, "自动登录超时")
 
     def rearm(self, hierarchy):
         """Resume guiding if a credential form reappears inside the app."""
@@ -240,7 +253,7 @@ class LoginGuide:
         screen = LoginScreen(hierarchy, self.package)
         self.waits += 1
         if self.waits > 40:
-            self.finish("failed", "自动登录超时")
+            self.finish("failed", self.timeout_reason())
             return False
 
         if self.phase == "wait":
@@ -251,33 +264,32 @@ class LoginGuide:
             return self.advance(hierarchy, device)
 
         if not screen.is_login_page():
-            # Left the login form: treat as submitted (success or navigation).
-            if self.phase in ("submit", "verify"):
-                self.finish("submitted" if self.login_page_seen else "skipped")
+            if self.phase == "verify" and screen.nodes:
+                self.finish("submitted")
             return False
 
-        if screen.errors:
+        if self.phase == "verify" and screen.errors:
             self.finish("failed", f"登录失败：{screen.errors[0][:80]}")
             return False
 
         if self.phase == "fill_account":
             if screen.account_fields:
-                field = screen.account_fields[0]
-                if screen.value_of(field) != self.username:
-                    return self.write(device, screen, field, self.username)
+                if not self.write(device, screen, screen.account_fields[0], self.username):
+                    return False
+                self.phase = "fill_password"
+                return True
             # An in-app form may only ask for a password.
             self.phase = "fill_password"
             return self.advance(hierarchy, device)
 
         if self.phase == "fill_password":
             if screen.password_fields:
-                field = screen.password_fields[0]
-                # Credentials may already be typed in; do not overwrite them and do
-                # not wait for a masked value that the accessibility tree hides.
-                if not screen.value_of(field):
-                    self.write(device, screen, field, self.password)
+                if not self.write(device, screen, screen.password_fields[0], self.password):
+                    return False
+                self.phase = "submit"
+                return True
             self.phase = "submit"
-            return True
+            return self.advance(hierarchy, device)
 
         if self.phase == "submit":
             # A soft keyboard can cover the login button; dismiss it without

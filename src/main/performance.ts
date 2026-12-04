@@ -13,7 +13,7 @@ export class PerformanceMonitor {
   private summaries = new Map<string, PerformanceSummary>();
   private active?: Active;
 
-  constructor(dataPath: string, private adbPath: string, private notify: (update: PerformanceUpdate) => void, private probe = readPerformance, private intervalMs = 2000) {
+  constructor(dataPath: string, private adbPath: string, private notify: (update: PerformanceUpdate) => void, private probe = readPerformance, private intervalMs = 2000, private keepSampling = false) {
     this.directory = path.join(dataPath, 'performance');
     fs.mkdirSync(this.directory, { recursive: true });
     for (const file of fs.readdirSync(this.directory)) {
@@ -95,6 +95,7 @@ export class PerformanceMonitor {
     summary.peakMemoryPssMb = Math.max(summary.peakMemoryPssMb ?? 0, point.memoryPssMb);
   }
   private async sample(active: Active) {
+    const started = performance.now();
     try {
       const reading = await this.probe(this.adbPath, active.summary.deviceId, active.summary.packageName, active.controller.signal);
       if (this.active !== active) return;
@@ -102,10 +103,17 @@ export class PerformanceMonitor {
       // Only samples collected after Start and before Stop belong to this record.
       fs.appendFileSync(this.file(active.summary.id, 'jsonl'), JSON.stringify(point) + '\n', 'utf8');
       active.previous = reading; this.count(active.summary, point);
+      delete active.summary.error;
       this.notify({ session: structuredClone(active.summary), sample: point });
-      active.timer = setTimeout(() => void this.sample(active), this.intervalMs);
+      active.timer = setTimeout(() => void this.sample(active), Math.max(0, this.intervalMs - (performance.now() - started)));
     } catch (error: any) {
-      if (this.active === active) this.finish(active, 'failed', String(error?.message || error));
+      if (this.active !== active) return;
+      if (!this.keepSampling) { this.finish(active, 'failed', String(error?.message || error)); return; }
+      active.previous = undefined;
+      active.summary.error = String(error?.message || error);
+      active.summary.sampleFailures = (active.summary.sampleFailures ?? 0) + 1;
+      this.notify({ session: structuredClone(active.summary) });
+      active.timer = setTimeout(() => void this.sample(active), this.intervalMs);
     }
   }
   private finish(active: Active, status: PerformanceSummary['status'], error?: string) {

@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { atomicWrite } from './atomic-write';
+import type { MumuInstanceInfo } from '../shared/types';
 
 const registryKeys = [
   'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MuMuPlayer',
@@ -21,15 +23,13 @@ type ManagerInstance = {
   android_version?: string;
   is_android_started?: boolean;
   is_process_started?: boolean;
+  name?: string;
   player_state?: string;
   pid?: number;
 };
 
-export type MumuInstance = {
-  index: string;
-  addresses: string[];
+export type MumuInstance = MumuInstanceInfo & {
   configDir?: string;
-  started: boolean;
   pid?: number;
 };
 
@@ -97,7 +97,7 @@ async function readJson(file: string) {
 async function readManagerInfo(manager: string, index = 'all'): Promise<Record<string, ManagerInstance> | undefined> {
   try {
     const output = JSON.parse((await run(manager, ['info', '--vmindex', index])).replace(/^\uFEFF/, ''));
-    if (output && typeof output === 'object' && !('errcode' in output)) {
+    if (output && typeof output === 'object' && !('errcode' in output) && !Number(output.error_code)) {
       if (/^\d+$/.test(String(output.index))) return { [output.index]: output };
       return output;
     }
@@ -105,6 +105,7 @@ async function readManagerInfo(manager: string, index = 'all'): Promise<Record<s
 }
 
 const androidStarted = (info: ManagerInstance) => info.is_android_started === true || info.player_state === 'start_finished';
+const instanceState = (info: ManagerInstance): MumuInstanceInfo['state'] => androidStarted(info) ? 'running' : info.is_process_started === false ? 'stopped' : 'starting';
 
 export async function readMumuInstances() {
   const manager = await findMumuManager();
@@ -132,18 +133,63 @@ export async function readMumuInstances() {
   }
 
   const instances = Object.entries(output).flatMap(([index, info]): MumuInstance[] => {
-    if (!/^\d+$/.test(index) || !info || typeof info !== 'object' ||
-      info.is_process_started === false && info.is_android_started !== true) return [];
+    if (!/^\d+$/.test(index) || !info || typeof info !== 'object') return [];
     const matches = folders.filter(folder => folder.index === index);
     const exact = matches.find(folder => folder.version === info.android_version);
     const folder = exact || (matches.length === 1 ? matches[0] : undefined);
     const addresses = [managerAddress(info), folder?.address].filter((address): address is string => Boolean(address));
     const defaultPort = validPort(16384 + Number(index) * 32);
     if (!addresses.length && defaultPort) addresses.push(`127.0.0.1:${defaultPort}`);
-    return [{ index, addresses: [...new Set(addresses)], configDir: folder?.dir, started: androidStarted(info), pid: info.pid }];
+    return [{ index, name: typeof info.name === 'string' && info.name.trim() || `MuMu 实例 ${index}`,
+      androidVersion: info.android_version, state: instanceState(info), addresses: [...new Set(addresses)], configDir: folder?.dir, pid: info.pid }];
   });
-  const addresses = instances.flatMap(instance => instance.addresses);
+  const addresses = instances.filter(instance => instance.state !== 'stopped').flatMap(instance => instance.addresses);
   return { manager, instances, addresses: addresses.length ? [...new Set([...addresses, ...secondaryMumuAddresses])] : [] };
+}
+
+export async function listMumuInstances(): Promise<MumuInstanceInfo[]> {
+  const { instances } = await readMumuInstances();
+  return instances.map(({ index, name, androidVersion, state, addresses }) => ({ index, name, androidVersion, state, addresses }));
+}
+
+const pendingPowerChanges = new Map<string, { poweredOn: boolean; done: Promise<void> }>();
+
+export function setMumuPower(index: string, poweredOn: boolean): Promise<void> {
+  if (typeof index !== 'string' || !/^\d{1,9}$/.test(index)) throw new Error('MuMu 实例编号无效。');
+  if (typeof poweredOn !== 'boolean') throw new Error('MuMu 开关机操作无效。');
+  const pending = pendingPowerChanges.get(index);
+  if (pending) {
+    if (pending.poweredOn !== poweredOn) throw new Error('该实例正在开关机，请稍候再试。');
+    return pending.done;
+  }
+  const done = changeMumuPower(index, poweredOn).finally(() => pendingPowerChanges.delete(index));
+  pendingPowerChanges.set(index, { poweredOn, done });
+  return done;
+}
+
+async function changeMumuPower(index: string, poweredOn: boolean) {
+  const manager = await findMumuManager();
+  if (!manager) throw new Error('未找到 MuMuPlayer，请确认已安装模拟器。');
+  const current = (await readManagerInfo(manager, index))?.[index];
+  if (!current) throw new Error(`无法读取 MuMu 实例 ${index}，请重新检测模拟器。`);
+  const isPoweredOn = (info: ManagerInstance) => instanceState(info) !== 'stopped';
+  if (isPoweredOn(current) === poweredOn) return;
+
+  const actionName = poweredOn ? '启动' : '关机';
+  const output = await run(manager, ['control', '--vmindex', index, poweredOn ? 'launch' : 'shutdown'], 30000);
+  let response;
+  try { response = JSON.parse(output.replace(/^\uFEFF/, '')); } catch { /* Some versions return no JSON on success. */ }
+  const result = response?.[index] ?? response;
+  const code = Number(result?.error_code ?? result?.errcode) || 0;
+  if (code) throw new Error(`MuMu 实例 ${index} ${actionName}失败（${code}）。${String(result.error_msg ?? result.errmsg ?? '').trim()}`);
+
+  const deadline = Date.now() + 15000;
+  do {
+    const info = (await readManagerInfo(manager, index))?.[index];
+    if (info && isPoweredOn(info) === poweredOn) return;
+    await delay(500);
+  } while (Date.now() < deadline);
+  throw new Error(`MuMu 实例 ${index} ${actionName}后未更新状态，请重新检测。`);
 }
 
 export function repairMumuConfigs(customer: any, shell: any, vm: any) {

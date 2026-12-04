@@ -44,7 +44,7 @@ try {
   await page.evaluate(config => window.api.databaseSave(config), state.database.config);
   assert.equal(JSON.parse(fs.readFileSync(databaseFile, 'utf8')).encryptedPassword, broken, 'Saving unrelated settings must preserve an unreadable password');
   await page.getByRole('button', { name: '前往模型配置', exact: true }).click();
-  await page.getByLabel('API Key', { exact: true }).fill('credential-test-key');
+  await page.getByRole('region', { name: '多模态模型', exact: true }).getByLabel('API Key', { exact: true }).fill('credential-test-key');
   await page.getByRole('button', { name: '保存配置', exact: true }).click();
   await page.getByText('模型配置已保存', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: '前往模型配置', exact: true }).count(), 0);

@@ -18,7 +18,9 @@ try {
   await page.evaluate(async config => {
     await window.api.databaseSave(config); await window.api.databaseSql(await window.api.databaseInitSql()); await window.api.databaseConnect();
     const state = await window.api.state();
-    await window.api.saveSettings({ ...state.settings, model: { provider: 'local', baseUrl: 'http://localhost:1234/v1', model: 'minicpm-v-4.6', apiKey: '' }, packageName: 'com.androider.testlab', caseTimeout: 150, maxConcurrency: 1 });
+    await window.api.saveSettings({ ...state.settings, model: { provider: 'local', baseUrl: 'http://localhost:1234/v1', model: 'minicpm-v-4.6', apiKey: '' },
+      textModel: { provider: 'local', baseUrl: 'http://localhost:1234/v1', model: 'qwen3-4b-instruct-2507', apiKey: '' },
+      packageName: 'com.androider.testlab', caseTimeout: 150, maxConcurrency: 1 });
   }, { ...connection, database: databaseName, ssl: false, enabled: false });
   const requirement = '被测应用为计划测试台，包名com.androider.testlab。登录页的账号和密码为空时，点击登录，页面显示“请输入账号和密码”。只生成这一条校验用例。';
   const generated = await page.evaluate(requirement => window.api.generate(requirement), requirement);

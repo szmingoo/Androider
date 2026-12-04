@@ -201,7 +201,7 @@ async function scanDevices(adbPath: string, manualAddress?: string) {
         return false;
       }
       const previous = lastRecovery.get(key);
-      return instance.started && (!previous || previous.pid !== instance.pid || Date.now() - previous.time >= 30000);
+      return instance.state === 'running' && (!previous || previous.pid !== instance.pid || Date.now() - previous.time >= 30000);
     });
     const missing = await unreachableInstances(manager, candidates, snapshot);
     if (missing.length) {

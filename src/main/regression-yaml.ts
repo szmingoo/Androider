@@ -1,6 +1,6 @@
 import { isMap, parseDocument, LineCounter } from 'yaml';
 
-export function validateRegressionYaml(yaml: string, packageName?: string) {
+export function validateRegressionYaml(yaml: string, packageName?: string, launchInYaml = true) {
   if (typeof yaml !== 'string' || Buffer.byteLength(yaml) > 1024 * 1024) throw new Error('YAML 文件不能超过 1 MB。');
   const lineCounter = new LineCounter();
   const document = parseDocument(yaml, { lineCounter });
@@ -19,13 +19,15 @@ export function validateRegressionYaml(yaml: string, packageName?: string) {
   for (const key of ['deviceId', 'remoteAdbHost', 'remoteAdbPort', 'androidAdbPath', 'displayId', 'output', 'unstableLogContent']) {
     android.delete(key);
   }
-  if (packageName) android.set('launch', packageName);
+  if (!launchInYaml) android.delete('launch');
+  else if (packageName) android.set('launch', packageName);
   const agent = document.get('agent', true);
   if (isMap(agent)) {
     for (const key of ['output', 'unstableLogContent', 'generateReport', 'reportFileName', 'testId', 'outputFormat']) agent.delete(key);
   }
   return {
     playback: document.toString(),
+    stepCount: script.tasks.reduce((sum: number, task: { flow: unknown[] }) => sum + task.flow.length, 0),
     name: typeof script.tasks[0].name === 'string' ? script.tasks[0].name.trim().slice(0, 100) : '',
     launch: packageName ?? (typeof script.android.launch === 'string' ? script.android.launch.trim() || undefined : undefined)
   };

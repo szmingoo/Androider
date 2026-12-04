@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { adbCommand } from './adb';
+import { redact } from './domain';
 import { validatePackageName, readPerformance } from './performance-probe';
 import { PerformanceMonitor } from './performance';
 import { atomicWrite } from './atomic-write';
@@ -11,15 +12,16 @@ import { figmaScope } from './figma-catalog';
 import { FigmaCoverage, figmaCoverageReport } from './figma-coverage';
 import type { ExplorationScreen } from './figma-match';
 import type { Device, StabilityOptions, StabilitySession, StabilityState, StabilitySummary, StabilityUpdate } from '../shared/types';
-import { explorationCrudLabels, explorationEndLabels, explorationStillEvents, formatCrudAbandon, formatExplorationCrud, type ExplorationCrudStep } from '../shared/exploration';
+import { explorationCrudLabels, explorationEndLabels, explorationStillEvents, formatCrudAbandon, formatExplorationCrud, validExplorationLogin, type ExplorationCrudStep } from '../shared/exploration';
 
 const validId = (id: string) => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const live = (status: StabilitySummary['status']) => ['starting', 'running', 'stopping'].includes(status);
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
-type Active = { summary: StabilitySummary; child?: ChildProcess; completion?: Promise<void>; stopRequested: boolean; timer?: ReturnType<typeof setInterval>; deadline?: ReturnType<typeof setTimeout>; logOffset: number; outputTail: string; logs: string[]; finishing: boolean; cleanupError?: string; cleanup?: Promise<void>; lastStepAt: number; lastHealthAt: number; checkingHealth: boolean; engineFinished: boolean; designs?: FigmaCoverage; coverageAbort?: AbortController; coverageWork?: Promise<void>; coverageComplete?: boolean };
+export type StabilityRunHooks = { onIssue?: (summary: string) => void; onPhase?: (phase: 'login' | 'running') => void };
+type Active = StabilityRunHooks & { summary: StabilitySummary; login?: StabilityOptions['login']; child?: ChildProcess; completion?: Promise<void>; stopRequested: boolean; timer?: ReturnType<typeof setInterval>; deadline?: ReturnType<typeof setTimeout>; logOffset: number; outputTail: string; logs: string[]; finishing: boolean; cleanupError?: string; cleanup?: Promise<void>; lastStepAt: number; lastHealthAt: number; checkingHealth: boolean; engineFinished: boolean; designs?: FigmaCoverage; coverageAbort?: AbortController; coverageWork?: Promise<void>; coverageComplete?: boolean };
 type Dependencies = { command?: typeof adbCommand; launch?: (config: string, cwd: string) => ChildProcess; performanceProbe?: typeof readPerformance; stopTimeoutMs?: number; stallMs?: number; pollMs?: number };
 
-export function validateStabilityOptions(value: StabilityOptions): StabilityOptions {
+export function validateStabilityOptions(value: StabilityOptions, purpose?: StabilitySummary['purpose']): StabilityOptions {
   if (!value || typeof value !== 'object') throw new Error('测试配置无效。');
   const exploratory = value.exploratory === true;
   if (exploratory) value = { ...value, monitorPerformance: false };
@@ -28,7 +30,7 @@ export function validateStabilityOptions(value: StabilityOptions): StabilityOpti
   }
   if (typeof value.monitorPerformance !== 'boolean') throw new Error('性能采集选项无效。');
   if (value.takeScreenshots !== undefined && typeof value.takeScreenshots !== 'boolean') throw new Error('逐步截图选项无效。');
-  const result: StabilityOptions = { ...(exploratory ? { exploratory, explorationStillEvents } : {}), minutes: value.minutes, throttleMs: value.throttleMs, maxEvents: value.maxEvents, monitorPerformance: value.monitorPerformance, takeScreenshots: value.takeScreenshots ?? false };
+  const result: StabilityOptions = { ...(exploratory ? { exploratory } : {}), minutes: value.minutes, throttleMs: value.throttleMs, maxEvents: value.maxEvents, monitorPerformance: value.monitorPerformance, takeScreenshots: value.takeScreenshots ?? false };
   if (exploratory && value.exerciseCrud !== undefined) {
     if (typeof value.exerciseCrud !== 'boolean') throw new Error('新建、保存、编辑和删除选项无效。');
     result.exerciseCrud = value.exerciseCrud;
@@ -38,8 +40,9 @@ export function validateStabilityOptions(value: StabilityOptions): StabilityOpti
     if (value.figmaLink.trim()) result.figmaLink = figmaScope(value.figmaLink).link;
   }
   if (exploratory) {
-    if (!value.login || typeof value.login !== 'object' || typeof value.login.username !== 'string' || typeof value.login.password !== 'string' || !value.login.username.trim() || !value.login.password) throw new Error('探索测试必须填写自动登录账号和密码。');
+    if (!validExplorationLogin(value.login)) throw new Error('探索测试必须填写自动登录账号和密码。');
     result.login = { username: value.login.username.trim(), password: value.login.password };
+    if (purpose !== 'loop' || result.figmaLink) result.explorationStillEvents = explorationStillEvents;
   }
   if (value.script) {
     if (typeof value.script.name !== 'string' || !/\.py$/i.test(value.script.name) || typeof value.script.content !== 'string' || !value.script.content.trim() || Buffer.byteLength(value.script.content, 'utf8') > 1024 * 1024) throw new Error('请选择非空且不超过 1 MB 的 Python 规则脚本。');
@@ -77,7 +80,7 @@ export class StabilityRunner {
     this.stallMs = dependencies.stallMs ?? 45000;
     this.pollMs = dependencies.pollMs ?? 1000;
     this.launch = dependencies.launch || ((config, cwd) => spawn(path.join(runtimePath, 'python.exe'), ['-B', '-u', bridgePath, config], {
-      cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', ANDROIDER_DATA_DIR: dataPath }
+      cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', ANDROIDER_DATA_DIR: dataPath }
     }));
     this.monitor = new PerformanceMonitor(this.directory, adbPath, update => {
       const active = this.current;
@@ -90,6 +93,7 @@ export class StabilityRunner {
       try {
         const summary: StabilitySummary = JSON.parse(fs.readFileSync(path.join(this.directory, entry.name, 'session.json'), 'utf8'));
         if (summary.id !== entry.name) continue;
+        delete summary.options.login;
         if (live(summary.status)) {
           fs.writeFileSync(path.join(this.directory, entry.name, 'STOP'), 'stop');
           const recovered = parseStabilityLog(this.tail(path.join(this.directory, entry.name, 'execution.log')));
@@ -131,17 +135,17 @@ export class StabilityRunner {
     if (!fs.existsSync(file)) throw new Error('报告尚未生成，请等待测试结束。');
     return file;
   }
-  start(device: Device, packageName: string, input: StabilityOptions, figmaToken = '', purpose?: StabilitySummary['purpose']): StabilitySession {
+  start(device: Device, packageName: string, input: StabilityOptions, figmaToken = '', purpose?: StabilitySummary['purpose'], hooks?: StabilityRunHooks): StabilitySession {
     if (this.current) throw new Error('已有测试正在运行，请先停止或等待结束。');
     validatePackageName(packageName);
-    const options = validateStabilityOptions(input);
+    const { login, ...options } = validateStabilityOptions(input, purpose);
     if (purpose) delete options.exerciseCrud;
     if (options.figmaLink && !figmaToken) throw new Error('请先在「Figma 连接配置」保存有读取权限的令牌，或留空 Figma 链接。');
     if (!this.state().engine.ready) throw new Error(this.state().engine.error);
     const summary: StabilitySummary = { id: randomUUID(), deviceId: device.id, deviceLabel: device.label, packageName, options, ...(purpose ? { purpose } : {}), status: 'starting', startedAt: new Date().toISOString(), engineVersion: '1.2.4', steps: 0, crashCount: 0, anrCount: 0, ruleExecutions: 0, ruleFailures: 0, ruleErrors: 0, reportReady: false, nativeReportReady: false };
     fs.mkdirSync(path.join(this.directory, summary.id));
     this.summaries.set(summary.id, summary); this.save(summary);
-    const active: Active = { summary, stopRequested: false, logOffset: 0, outputTail: '', logs: [], finishing: false, lastStepAt: Date.now(), lastHealthAt: 0, checkingHealth: false, engineFinished: false };
+    const active: Active = { summary, login, ...hooks, stopRequested: false, logOffset: 0, outputTail: '', logs: [], finishing: false, lastStepAt: Date.now(), lastHealthAt: 0, checkingHealth: false, engineFinished: false };
     if (options.figmaLink) {
       active.designs = new FigmaCoverage(this.folder(summary.id));
       active.coverageAbort = new AbortController();
@@ -190,11 +194,19 @@ export class StabilityRunner {
     }
     if (summary.options.script) fs.writeFileSync(path.join(directory, 'rules.py'), summary.options.script.content, 'utf8');
     const config = path.join(directory, 'engine.json');
-    fs.writeFileSync(config, JSON.stringify({ action: 'run', id: summary.id, directory, adbPath: this.adbPath, parentPid: process.pid, deviceId: summary.deviceId, packageName: summary.packageName, minutes: summary.options.minutes, throttleMs: summary.options.throttleMs, maxEvents: summary.options.maxEvents, explorationStillEvents: summary.options.explorationStillEvents, exerciseCrud: summary.options.exerciseCrud, takeScreenshots: summary.options.takeScreenshots, script: Boolean(summary.options.script), login: summary.options.login, stopFile: path.join(directory, 'STOP'), deviceRoot: `/sdcard/.androider-stability/${summary.id}`, figmaCoverage: Boolean(active.designs), inAppGuard: true }));
+    fs.writeFileSync(config, JSON.stringify({
+      action: 'run', id: summary.id, directory, adbPath: this.adbPath, parentPid: process.pid, deviceId: summary.deviceId, packageName: summary.packageName,
+      minutes: summary.options.minutes, throttleMs: summary.options.throttleMs, maxEvents: summary.options.maxEvents,
+      explorationStillEvents: summary.options.explorationStillEvents, exerciseCrud: summary.options.exerciseCrud, takeScreenshots: summary.options.takeScreenshots,
+      script: Boolean(summary.options.script), autoLogin: Boolean(active.login), captureIssues: Boolean(active.onIssue), stopFile: path.join(directory, 'STOP'),
+      deviceRoot: `/sdcard/.androider-stability/${summary.id}`, figmaCoverage: Boolean(active.designs), inAppGuard: true
+    }));
     this.log(active, `正在启动 Kea2 ${summary.engineVersion}，测试应用 ${summary.packageName}。`);
     this.log(active, summary.options.takeScreenshots ? '逐步截图已开启，将保存每个探索事件的截图。' : '逐步截图已关闭。');
     await new Promise<void>((resolve, reject) => {
       const child = this.launch(config, directory); active.child = child;
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end(active.login ? JSON.stringify(active.login) + '\n' : undefined);
       for (const stream of [child.stdout, child.stderr]) {
         const decoder = new StringDecoder('utf8'); let pending = '';
         stream?.on('data', chunk => { pending += decoder.write(chunk); const lines = pending.split(/\r?\n/); pending = lines.pop()!; for (const line of lines) this.output(active, line); });
@@ -213,6 +225,9 @@ export class StabilityRunner {
     this.poll(active);
     let error = active.cleanupError;
     const code = summary.exitCode;
+    if (!active.stopRequested && ['failed', 'error'].includes(summary.loginResult?.status || '')) {
+      error ||= `自动登录失败。${summary.loginResult?.reason || ''}`;
+    }
     if (!active.stopRequested && !active.engineFinished) error ||= `测试引擎异常退出（退出码 ${code}），未完成正常收尾；请查看连接及执行日志。`;
     if (!active.stopRequested && (code === undefined || code < 0 || code > 3)) error ||= `Kea2 执行失败（退出码 ${code}），请查看执行日志。`;
     if (!active.stopRequested && code === 0 && summary.steps === 0 && summary.endReason !== 'figma') error ||= '引擎未产生探索事件，请查看日志检查设备及应用兼容性。';
@@ -227,6 +242,8 @@ export class StabilityRunner {
     if (line.startsWith('@@ANDROIDER@@')) {
       try {
         const event = JSON.parse(line.slice('@@ANDROIDER@@'.length));
+        if (event.issue === 'rule-failure') active.onIssue?.('业务规则断言失败');
+        if (event.issue === 'rule-error') active.onIssue?.('业务规则执行错误');
         if (active.summary.options.exerciseCrud && Object.hasOwn(explorationCrudLabels, event.crudStep)) {
           const step: ExplorationCrudStep = event.crudStep;
           const steps = active.summary.crudSteps ??= [];
@@ -247,11 +264,11 @@ export class StabilityRunner {
           if (event.guardCount <= 3 || event.guardCount % 10 === 0) this.log(active, `应用内探索规则：${reasons[event.inAppGuard] || '回到被测应用'}（第 ${event.guardCount} 次纠正）。`);
           this.publish(active);
         }
-        if (active.summary.options.exploratory && event.loginResult && typeof event.loginResult.status === 'string') {
+        if (active.login && event.loginResult && typeof event.loginResult.status === 'string') {
           const status = event.loginResult.status;
-          const reason = typeof event.loginResult.reason === 'string' ? event.loginResult.reason : '';
+          const reason = typeof event.loginResult.reason === 'string' ? this.redactLogin(active, event.loginResult.reason) : '';
           active.summary.loginResult = { status, reason };
-          this.log(active, status === 'submitted' ? '已在启动阶段填入账号密码完成登录，开始探索应用。'
+          this.log(active, status === 'submitted' ? (active.summary.runningAt ? '已重新登录，继续探索应用。' : '已在启动阶段填入账号密码完成登录，开始探索应用。')
             : status === 'skipped' ? `启动时${reason ? `${reason}，跳过自动登录` : '已登录，跳过自动登录'}。`
             : status === 'error' || status === 'failed' ? reason.includes('应用未在前台')
               ? `被测应用未在前台，已停止探索：${reason}。请检查应用是否启动成功或发生崩溃`
@@ -277,14 +294,20 @@ export class StabilityRunner {
           this.notify({ session: this.publicSummary(active.summary) });
         }
         if (event.phase === 'finished') active.engineFinished = true;
+        if (event.phase === 'login' && !active.stopRequested) {
+          active.onPhase?.('login');
+          this.log(active, '正在自动登录被测应用…');
+        }
         if (event.phase === 'running' && !active.stopRequested) {
-          active.summary.status = 'running'; active.summary.runningAt = new Date().toISOString();
+          active.summary.status = 'running';
+          active.summary.runningAt ||= new Date().toISOString();
           active.lastStepAt = Date.now();
-          if (active.summary.options.monitorPerformance) {
+          if (active.summary.options.monitorPerformance && !active.summary.performanceId) {
             const session = this.monitor.start({ id: active.summary.deviceId, label: active.summary.deviceLabel, state: 'device' }, active.summary.packageName);
             active.summary.performanceId = session.id;
           }
           this.publish(active);
+          active.onPhase?.('running');
         }
       } catch (error: any) { this.log(active, `引擎状态读取失败：${error.message}`); }
       return;
@@ -316,11 +339,14 @@ export class StabilityRunner {
     }).catch(() => this.log(active, 'Figma 截图匹配未完成，将在后续事件重试。'));
   }
   private log(active: Active, text: string) {
-    const clean = text.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 12000);
+    const clean = this.redactLogin(active, text.replace(/\x1b\[[0-9;]*m/g, '')).slice(0, 12000);
     if (!clean.trim()) return;
     fs.appendFileSync(path.join(this.folder(active.summary.id), 'execution.log'), clean + '\n', 'utf8');
     active.logs.push(clean); if (active.logs.length > 400) active.logs.splice(0, active.logs.length - 400);
     this.notify({ session: this.publicSummary(active.summary), logs: [clean] });
+  }
+  private redactLogin(active: Active, text: string) {
+    return active.login ? redact(text, [active.login.password, active.login.username]) : text;
   }
   private poll(active: Active) {
     try {
@@ -336,6 +362,8 @@ export class StabilityRunner {
           const lines = active.outputTail.split(/\r?\n/); active.outputTail = lines.pop()!.slice(-16000);
           for (const line of lines) {
             const parsed = parseStabilityLog(line);
+            if ((parsed.crashes > 0 && !/App appears/.test(line)) || parsed.crashes > summary.crashCount) active.onIssue?.('应用崩溃');
+            if ((parsed.anrs > 0 && !/App appears/.test(line)) || parsed.anrs > summary.anrCount) active.onIssue?.('应用无响应（ANR）');
             if (/App appears/.test(line)) { summary.crashCount = Math.max(summary.crashCount, parsed.crashes); summary.anrCount = Math.max(summary.anrCount, parsed.anrs); }
             else { summary.crashCount += parsed.crashes; summary.anrCount += parsed.anrs; }
             if (/ERROR|CRASH:|NOT RESPONDING|ANR in |App appears/.test(line)) this.log(active, line);
@@ -347,8 +375,10 @@ export class StabilityRunner {
         try {
           const values = Object.values(JSON.parse(fs.readFileSync(result, 'utf8'))) as { executed?: number; fail?: number; error?: number }[];
           summary.ruleExecutions = values.reduce((sum, item) => sum + (Number(item.executed) || 0), 0);
-          summary.ruleFailures = values.reduce((sum, item) => sum + (Number(item.fail) || 0), 0);
-          summary.ruleErrors = values.reduce((sum, item) => sum + (Number(item.error) || 0), 0);
+          const failures = values.reduce((sum, item) => sum + (Number(item.fail) || 0), 0);
+          const errors = values.reduce((sum, item) => sum + (Number(item.error) || 0), 0);
+          summary.ruleFailures = failures;
+          summary.ruleErrors = errors;
         } catch { /* Kea2 may be writing this file; retry on the next tick. */ }
       }
       this.publish(active);
@@ -408,6 +438,7 @@ export class StabilityRunner {
     active.finishing = true; clearInterval(active.timer); clearTimeout(active.deadline);
     if (active.child) await this.cleanup(active);
     error ||= active.cleanupError;
+    if (error) error = this.redactLogin(active, error);
     this.monitor.stopActive();
     const summary = active.summary;
     summary.status = error ? 'failed' : status; summary.finishedAt = new Date().toISOString();

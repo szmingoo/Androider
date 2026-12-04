@@ -29,7 +29,8 @@ test('CPU counters exclude guest double counting and tolerate parentheses in pro
 });
 
 test('memory aggregates application-associated processes, including custom process names', () => {
-  assert.deepEqual(parseAppMemory(memory(22, '1,024') + memory(23, '2,048', 'custom.process')), [{ pid: 22, pssKb: 1024 }, { pid: 23, pssKb: 2048 }]);
+  assert.deepEqual(parseAppMemory(memory(22, '1,024') + memory(23, '2,048', 'custom.process')), [{ pid: 22, pssKb: 1024, rssKb: 99999 }, { pid: 23, pssKb: 2048, rssKb: 99999 }]);
+  assert.deepEqual(parseAppMemory('** MEMINFO in pid 22 [com.example] **\nPss Private Private Swap Rss\nTotal Dirty Clean Dirty Total\n TOTAL 51413 21132 8044 0 145920\nTOTAL PSS: 51413 TOTAL RSS: 145920'), [{ pid: 22, pssKb: 51413, rssKb: 145920, ussKb: 29176 }]);
   assert.deepEqual(parseAppMemory('No process found for: com.example'), []);
   assert.throws(() => parseAppMemory('Permission denied'), /无法读取/);
   assert.throws(() => parseAppMemory('** MEMINFO in pid 22 [com.example] **\nTOTAL PSS: unavailable'), /无法解析/);

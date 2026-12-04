@@ -6,9 +6,12 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { Store } from './store';
 import { Runner } from './runner';
-import { Database, defaultDatabaseConfig } from './database';
+import { Database, defaultDatabaseConfig, sameDatabaseTarget } from './database';
 import { PerformanceMonitor } from './performance';
 import { StabilityRunner, validateStabilityOptions } from './stability';
+import { StabilityLoops, validateStabilityLoop } from './stability-loop';
+import { renderStabilityLoopReport } from './stability-loop-report';
+import type { StabilityLoopInput } from '../shared/stability-loop';
 import { StabilityRules } from './stability-rules';
 import { SecurityScanner } from './security';
 import { SecurityConfiguration } from './security-config';
@@ -24,17 +27,18 @@ import { ApkDiff } from './apk-diff';
 import type { ApkDiffInput } from '../shared/apk-diff';
 import { installedApplications, validatePackageName } from './performance-probe';
 import { withMumuModels } from './mumu-models';
+import { listMumuInstances, setMumuPower } from './mumu-ports';
 import { restoreTestLabForwarding } from './testlab-connection';
 import { retainedRuns, cleanOldReports } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
-import { generateCases, listModels, testModelConnection } from './models';
-import type { WorkspaceModel } from '../shared/model-config';
+import { generateCases, listModels, startLmStudioModel, testModelConnection } from './models';
+import type { ModelKind, WorkspaceModel } from '../shared/model-config';
 import { readRequirement } from './documents';
 import { prepareRuntimeProfile } from './profile';
 import { legacyDataDirectory, legacyDataOverride, migrateLegacyProfile } from './legacy';
 import { adbCommand, discoverDevices, installApk, listDevices, readDeviceLogs, screenshot, stopFallbackAdbServer, uninstallApk, validateAddress } from './adb';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
-import type { DatabaseConfig, Device, InstallationApk, SecurityRuntimeInput, Settings, TestCase } from '../shared/types';
+import type { Device, InstallationApk, SecurityRuntimeInput, Settings, TestCase } from '../shared/types';
 
 app.setName('Androider');
 let win: BrowserWindow;
@@ -43,6 +47,7 @@ let runner: Runner;
 let database: Database;
 let performanceMonitor: PerformanceMonitor;
 let stabilityRunner: StabilityRunner;
+let stabilityLoops: StabilityLoops;
 let stabilityRules: StabilityRules;
 let securityScanner: SecurityScanner;
 let securityConfiguration: SecurityConfiguration;
@@ -82,7 +87,8 @@ function handle(name: string, fn: (...args: any[]) => any) {
   ipcMain.handle(name, async (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('请求来源无效。');
     try { return await fn(...args); }
-    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, database.config.password, securityConfiguration?.value.apiKey, figmaConfiguration?.token].filter(Boolean))); }
+    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, store.settings.textModel?.apiKey,
+      database.config.password, securityConfiguration?.value.apiKey, figmaConfiguration?.token].filter((key): key is string => Boolean(key)))); }
   });
 }
 function assertDevice(id: string) {
@@ -105,11 +111,21 @@ async function discoverWorkspaceDevices(address?: string) {
 function checkPackageOperation(device: Device) {
   if ([...packageOperations].some(id => findDevice([device], id))) throw new Error('所选实例正在安装、升级或卸载应用，请等待操作完成。');
   if (regressions.isUsingDevice(device)) throw new Error('所选实例正在录制或回放回归脚本，请等待结束后再操作。');
+  if (stabilityLoops.isUsingDevice(device)) throw new Error('所选实例正在运行稳定性测试，请等待结束后再操作。');
 }
 
 function checkNoActiveExploration() {
   if (securityScanner.activeDevice) throw new Error('安全扫描正在运行，请先停止或等待结束。');
   if (stabilityRunner.active) throw new Error('探索测试正在运行，请先停止或等待结束，再执行测试用例。');
+}
+
+function savedStabilityRule(packageName: string) {
+  validatePackageName(packageName);
+  const saved = stabilityRules.read(packageName);
+  if (saved !== undefined) return saved;
+  const previous = stabilityRunner.state().sessions.find(item => !item.purpose && item.packageName === packageName && item.options.script);
+  const script = previous && stabilityRunner.read(previous.id).options.script;
+  return script ? stabilityRules.save(packageName, script) : null;
 }
 
 async function withPackageOperation<T>(id: string, action: (device: Device) => Promise<T>) {
@@ -175,10 +191,6 @@ async function deployMobsf() {
   });
 }
 
-function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
-  return one.host === another.host && one.port === another.port && one.database === another.database && one.user === another.user;
-}
-
 function buildDesignProvider(link: string): import('./visual-comparison').DesignProvider {
   if (/^https:\/\/(www\.)?figma\.com\//i.test(link)) {
     if (!figmaConfiguration.token) throw new Error('请先配置 Figma 访问令牌。');
@@ -187,8 +199,8 @@ function buildDesignProvider(link: string): import('./visual-comparison').Design
     return {
       source: 'figma', link: frame.link, secrets: [token],
       load: async signal => {
-        const png = await figmaPng(frame, token, signal);
         const info = await fetchDesignInfo(frame.fileKey, frame.nodeId, token, signal);
+        const png = await figmaPng(frame, token, signal, { version: info.version, useAbsoluteBounds: true });
         return { png, info };
       }
     };
@@ -270,6 +282,32 @@ function registerIpc() {
     const error = await shell.openPath(regressions.report(id, run));
     if (error) throw new Error(error);
   });
+  handle('stability-loop:list', () => stabilityLoops.list());
+  handle('stability-loop:start', async (input: StabilityLoopInput) => {
+    validateStabilityLoop(input);
+    const kea2 = input.mode === 'kea2' ? validateStabilityOptions({
+      throttleMs: 300, maxEvents: 0, ...input.kea2, exploratory: true, minutes: input.maxMinutes!, monitorPerformance: false, takeScreenshots: false,
+      script: undefined, exerciseCrud: undefined
+    }, 'loop') : undefined;
+    if (kea2?.figmaLink && !figmaConfiguration.token) throw new Error('请先在「Figma 连接配置」保存有读取权限的令牌，或留空 Figma 链接。');
+    const device = await regressionDevice(input.deviceId, input.packageName);
+    const script = input.mode === 'script' ? regressions.state().rows.find(row => row.id === input.scriptId && row.status === 'ready') : undefined;
+    if (input.mode === 'script' && !script) throw new Error('请选择已同步的录制脚本。');
+    if (input.mode === 'kea2' && !stabilityRunner.state().engine.ready) throw new Error('Kea2 运行环境尚未就绪。');
+    return stabilityLoops.start(input, device, script?.name || 'Kea2 探索', store.settings, script ? () => regressions.yaml(script.id) : undefined,
+      [minioConfiguration.current().secretKey, store.settings.model.apiKey], kea2);
+  });
+  handle('stability-loop:stop', id => stabilityLoops.stop(id));
+  handle('stability-loop:performance', id => stabilityLoops.performanceFor(id));
+  handle('stability-loop:evidence', (id, round) => stabilityLoops.evidence(id, round));
+  handle('stability-loop:report', async id => {
+    const record = stabilityLoops.get(id);
+    if (record.status === 'running') throw new Error('测试停止或结束后即可导出报告。');
+    const selected = await dialog.showSaveDialog(win, { title: '导出稳定性测试报告', defaultPath: `稳定性测试-${record.id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
+    if (selected.canceled || !selected.filePath) return;
+    const html = renderStabilityLoopReport(record, stabilityLoops.performanceFor(id), index => stabilityLoops.evidence(id, index));
+    await fs.promises.writeFile(selected.filePath, html, 'utf8');
+  });
   handle('state', snapshot);
   handle('figma:connection', includeToken => figmaConfiguration.state(includeToken === true));
   handle('figma:save', async (token: string, verificationLink?: string) => {
@@ -307,7 +345,7 @@ function registerIpc() {
   handle('visual:stop', id => visualComparisons.stop(id));
   handle('visual:image', (id, image) => visualComparisons.image(id, image));
   handle('visual:report', async id => {
-    const file = visualComparisons.reportFile(id);
+    const file = await visualComparisons.reportFile(id);
     const selected = await dialog.showSaveDialog(win, { title: '下载 页面对比报告', defaultPath: `页面对比报告-${id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
     if (selected.canceled || !selected.filePath) return;
     await fs.promises.copyFile(file, selected.filePath);
@@ -327,8 +365,10 @@ function registerIpc() {
   handle('generate', async requirement => {
     if (generation) throw new Error('正在生成用例，请等待完成或取消。');
     if (typeof requirement !== 'string' || requirement.length > 500000) throw new Error('需求内容格式错误或过长。');
+    const textModel = store.settings.textModel;
+    if (!textModel?.model) throw new Error('请先在模型配置中设置文本模型。');
     generation = new AbortController();
-    try { return await generateCases(store.settings.model, store.prompt(), requirement, generation.signal); }
+    try { return await generateCases(textModel, store.prompt(), requirement, generation.signal); }
     finally { generation = undefined; }
   });
   handle('generate:cancel', () => generation?.abort());
@@ -348,14 +388,17 @@ function registerIpc() {
     fs.writeFileSync(selected.filePath, content, 'utf8'); return selected.filePath;
   });
   handle('settings:save', (settings: Settings) => store.saveSettings(settings));
-  handle('models:list', (config: WorkspaceModel) => listModels(validateModelConfig(config)));
-  handle('models:test', (config: WorkspaceModel) => testModelConnection(validateModelConfig(config)));
+  handle('models:list', (config: WorkspaceModel, kind?: ModelKind) => listModels(validateModelConfig(config), kind));
+  handle('models:test', (config: WorkspaceModel, kind?: ModelKind) => testModelConnection(validateModelConfig(config), kind));
+  handle('models:lm-studio-start', (config: WorkspaceModel, kind: ModelKind) => startLmStudioModel(validateModelConfig(config), kind));
   handle('prompt:save', prompt => {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('提示词不能为空，且不能超过 10 万字符。');
     atomicWrite(store.promptPath, prompt); return store.promptPath;
   });
   handle('prompt:open', async () => { const error = await shell.openPath(store.promptPath); if (error) throw new Error(error); });
   handle('devices', () => discoverWorkspaceDevices());
+  handle('devices:mumu-instances', () => listMumuInstances());
+  handle('devices:mumu-power', (index, poweredOn) => setMumuPower(index, poweredOn));
   handle('devices:connect', async address => {
     const target = validateAddress(address);
     const devices = await discoverWorkspaceDevices(target);
@@ -442,7 +485,7 @@ function registerIpc() {
     const device = await connectedDevice(input?.deviceId);
     const packageName = validatePackageName(input.packageName);
     if (!(await installedApplications(adbPath, device.id)).some(item => item.packageName === packageName)) throw new Error('所选应用未安装在当前设备中。');
-    if (runner.active || stabilityRunner.active || visualComparisons.activeId) throw new Error('已有测试正在执行，请等待结束后再开始安全扫描。');
+    if (runner.active || stabilityRunner.active || stabilityLoops.usesKea2 || visualComparisons.activeId) throw new Error('已有测试正在执行，请等待结束后再开始安全扫描。');
     checkDeployment('mobsf');
     checkPackageOperation(device);
     return securityScanner.startCombined(securityConfiguration.value, device, packageName, {
@@ -483,20 +526,13 @@ function registerIpc() {
     const device = findDevice(await listDevices(adbPath), id);
     if (device?.state !== 'device') throw new Error('设备未连接，请刷新设备列表后重试。');
     if (!(await installedApplications(adbPath, device.id)).some(item => item.packageName === packageName)) throw new Error('所选应用未安装在当前设备中。');
-    if (runner.active || visualComparisons.activeId) throw new Error('测试用例或 页面对比正在执行，请先停止或等待结束，再开始专项测试。');
+    if (runner.active || visualComparisons.activeId || stabilityLoops.usesKea2) throw new Error('已有测试正在执行，请先停止或等待结束，再开始专项测试。');
     if (securityScanner.activeDevice) throw new Error('安全扫描正在运行，请等待结束后再开始专项测试。');
     checkPackageOperation(device);
     return stabilityRunner.start(device, packageName, { ...options, exploratory: true, exerciseCrud: options?.exerciseCrud ?? true }, figmaConfiguration.token);
   });
   handle('stability:stop', id => stabilityRunner.stop(id));
-  handle('stability:saved-script', (packageName: string) => {
-    validatePackageName(packageName);
-    const saved = stabilityRules.read(packageName);
-    if (saved !== undefined) return saved;
-    const previous = stabilityRunner.state().sessions.find(item => !item.purpose && item.packageName === packageName && item.options.script);
-    const script = previous && stabilityRunner.read(previous.id).options.script;
-    return script ? stabilityRules.save(packageName, script) : null;
-  });
+  handle('stability:saved-script', savedStabilityRule);
   handle('stability:remove-script', (packageName: string) => { stabilityRules.save(packageName, null); });
   handle('stability:scripts', () => stabilityRules.list());
   handle('stability:apply-script', (packageName: string, scriptId: string) => stabilityRules.apply(packageName, scriptId));
@@ -547,7 +583,7 @@ function registerIpc() {
   handle('database:save', async config => {
     checkDeployment('postgres');
     if (runner.active) throw new Error('请等待测试完成后再切换数据库。');
-    if (database.config.enabled && ['host', 'port', 'database', 'user'].some(key => config[key] !== (database.config as any)[key])) throw new Error('请先断开当前数据库，再保存其他数据库的连接信息。');
+    if (database.config.enabled && !sameDatabaseTarget(config, database.config)) throw new Error('请先断开当前数据库，再保存其他数据库的连接信息。');
     return database.save({ ...config, enabled: database.config.enabled });
   });
   handle('database:test', config => database.test(config));
@@ -574,9 +610,7 @@ function registerIpc() {
     checkDeployment('postgres');
     if (runner.active) throw new Error('请等待测试完成后再切换数据库。');
     await database.connect();
-    if (!database.config.enabled) store.atomic('local-workspace.json', JSON.stringify({ project: store.project, runs: store.runs }));
-    await database.save({ ...database.config, enabled: true }); await database.connect();
-    await refreshDatabase();
+    await refreshDatabase(true);
     void serviceConnections.refreshQuietly();
     return snapshot();
   });
@@ -603,14 +637,20 @@ function registerIpc() {
 }
 
 function snapshot() { return { project: store.project, settings: store.settings, runs: store.runs, prompt: store.prompt(), promptPath: store.promptPath, dataPath: store.dataPath, database: database.state(), credentialWarnings: store.credentialWarnings, modelMigration: store.modelMigration, serviceConnections: serviceConnections?.status }; }
-async function refreshDatabase() {
+async function refreshDatabase(activate = false) {
   for (const id of [...store.pendingRunIds]) {
     const run = store.runs.find(r => r.id === id);
     if (run) await database.persistRun(run);
     store.pendingRunIds = store.pendingRunIds.filter(item => item !== id); store.save();
   }
   const before = [...store.runs];
-  store.project = await database.loadProject(); store.runs = await database.loadRuns(); store.save();
+  const project = await database.loadProject();
+  const runs = await database.loadRuns();
+  if (activate && !database.config.enabled) {
+    store.atomic('local-workspace.json', JSON.stringify({ project: store.project, runs: store.runs }));
+    database.enable();
+  }
+  store.project = project; store.runs = runs; store.save();
   cleanOldReports(store.dataPath, before, store.runs);
 }
 async function ensureReports(run: import('../shared/types').Run) {
@@ -653,6 +693,24 @@ else {
       storage: () => minioConfiguration.current(), settings: () => store.settings,
       notify: state => { if (!win.isDestroyed()) win.webContents.send('regression:update', state); }
     });
+    stabilityLoops = new StabilityLoops(store.dataPath, adbPath, path.join(__dirname, 'worker.cjs'), async (record, signal, options, hooks) => {
+      signal.throwIfAborted();
+      const target = { id: record.deviceId, label: record.deviceLabel, state: 'device' };
+      const session = stabilityRunner.start(target, record.packageName, {
+        ...options,
+        script: savedStabilityRule(record.packageName) || undefined
+      }, figmaConfiguration.token, 'loop', hooks);
+      const abort = () => { void stabilityRunner.stop(session.id).catch(() => undefined); };
+      signal.addEventListener('abort', abort, { once: true });
+      try {
+        const result = await stabilityRunner.waitForCompletion(session.id);
+        const exploration = { events: result.steps, crashes: result.crashCount, anrs: result.anrCount, ruleFailures: result.ruleFailures + result.ruleErrors,
+          ruleName: result.options.script?.name, loginStatus: result.loginResult?.status, endReason: result.endReason, figmaCoverage: result.figmaCoverage };
+        const failed = result.status === 'failed' || result.crashCount > 0 || result.anrCount > 0 || result.ruleFailures > 0 || result.ruleErrors > 0;
+        return { status: failed ? 'failed' : result.status === 'completed' ? 'passed' : 'cancelled', steps: [], exploration,
+          message: result.error || (failed ? 'Kea2 发现崩溃、ANR 或规则失败。' : 'Kea2 已结束，已保存探索结果。'), logs: stabilityRunner.read(session.id).logs };
+      } finally { signal.removeEventListener('abort', abort); }
+    });
     registerIpc();
     void regressions.reconcile().catch(() => undefined);
     void serviceConnections.refreshQuietly();
@@ -673,6 +731,7 @@ else {
       const cleanup = Promise.all([
         visualId ? visualComparisons.stop(visualId) : runner.stop(),
         regressions.close(),
+        stabilityLoops.stop(),
         apkDiff.close(),
         stabilityRunner.stopActive(),
         securityId ? securityScanner.cancel(securityId) : undefined,
@@ -684,6 +743,6 @@ else {
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Androider 启动失败', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { void apkDiff.close(); performanceMonitor?.stopActive(); securityScanner?.close(); void regressions?.close(); });
+  app.on('before-quit', () => { void apkDiff.close(); performanceMonitor?.stopActive(); securityScanner?.close(); void regressions?.close(); void stabilityLoops?.stop(); });
   app.on('will-quit', () => { void stopFallbackAdbServer(); });
 }

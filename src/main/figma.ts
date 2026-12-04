@@ -49,9 +49,10 @@ export async function figmaRequest<T>(pathname: string, value: string, query: Re
   return response.json() as Promise<T>;
 }
 
-export async function figmaImageLinks(fileKey: string, ids: string[], token: string, scale: '1' | '2', signal?: AbortSignal, version?: string) {
+export async function figmaImageLinks(fileKey: string, ids: string[], token: string, scale: '1' | '2', signal?: AbortSignal, version?: string, useAbsoluteBounds = false) {
   const { images } = await figmaRequest<{ images?: Record<string, string | null> }>(
-    `/v1/images/${encodeURIComponent(fileKey)}`, token, { ids: ids.join(','), format: 'png', scale, ...(version ? { version } : {}) }, signal
+    `/v1/images/${encodeURIComponent(fileKey)}`, token, { ids: ids.join(','), format: 'png', scale,
+      ...(version ? { version } : {}), ...(useAbsoluteBounds ? { use_absolute_bounds: 'true' } : {}) }, signal
   );
   return images || {};
 }
@@ -88,8 +89,8 @@ export async function downloadFigmaPng(imageUrl: string, signal?: AbortSignal): 
   return buffer;
 }
 
-export async function figmaPng(frame: ReturnType<typeof figmaFrame>, token: string, signal?: AbortSignal): Promise<Buffer> {
-  const images = await figmaImageLinks(frame.fileKey, [frame.nodeId], token, '2', signal);
+export async function figmaPng(frame: ReturnType<typeof figmaFrame>, token: string, signal?: AbortSignal, options?: { version?: string; useAbsoluteBounds?: boolean }): Promise<Buffer> {
+  const images = await figmaImageLinks(frame.fileKey, [frame.nodeId], token, '2', signal, options?.version, options?.useAbsoluteBounds);
   const url = images[frame.nodeId];
   if (!url) throw new Error('Figma 未生成此节点的图片，请确认链接指向可见画板。');
   return downloadFigmaPng(url, signal);

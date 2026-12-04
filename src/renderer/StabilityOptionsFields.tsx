@@ -29,11 +29,6 @@ export function validStabilityForm(options: StabilityOptions) {
   return integer(options.minutes, 0, 1440) && integer(options.throttleMs, 50, 10000) && integer(options.maxEvents, 0, 10000000);
 }
 
-export function validExplorationLogin(options: StabilityOptions) {
-  const login = options.login;
-  return !!login && typeof login.username === 'string' && login.username.trim().length > 0 && typeof login.password === 'string' && login.password.length > 0;
-}
-
 export function useStabilityRules(packageName: string, editable: boolean, setOptions: SetOptions, onError: (message: string) => void, notice: (message: string) => void) {
   const revision = useRef(0);
   const [scriptBusy, setBusy] = useState(false);
@@ -82,24 +77,25 @@ export function useStabilityRules(packageName: string, editable: boolean, setOpt
   return { scriptBusy: editable && (scriptBusy || validPackage(packageName) && loadedPackage !== packageName), canUseScript: validPackage(packageName), savedScripts, selectedId, setSelectedId, change };
 }
 
-export function StabilityOptionsFields({ showScreenshots = true, showLogin = false, options, setOptions, rules }: {
-  showScreenshots?: boolean; showLogin?: boolean; options: StabilityOptions; setOptions: SetOptions; rules: ReturnType<typeof useStabilityRules>;
+export function StabilityOptionsFields({ showScreenshots = true, showLogin = false, timedStability = false, options, setOptions, rules }: {
+  showScreenshots?: boolean; showLogin?: boolean; timedStability?: boolean; options: StabilityOptions; setOptions: SetOptions; rules: ReturnType<typeof useStabilityRules>;
 }) {
   const { scriptBusy, canUseScript, savedScripts, selectedId, setSelectedId, change } = rules;
   const time = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false });
+  const durationLabel = timedStability ? '运行时间（分钟）' : '测试时长（分钟）';
   return <>
     <div className="stability-options">
-      <label className="field">测试时长（分钟）<input aria-label="测试时长" type="number" min={0} max={1440} value={options.minutes} onChange={event => setOptions(previous => ({ ...previous, minutes: Number(event.target.value) }))}/><small>0 表示不限制时长</small></label>
+      <label className="field">{durationLabel}<input aria-label={timedStability ? durationLabel : '测试时长'} type="number" min={timedStability ? 1 : 0} max={1440} value={options.minutes} onChange={event => setOptions(previous => ({ ...previous, minutes: Number(event.target.value) }))}/>{!timedStability && <small>0 表示不限制时长</small>}</label>
       <label className="field">操作间隔（毫秒）<input aria-label="操作间隔" type="number" min={50} max={10000} value={options.throttleMs} onChange={event => setOptions(previous => ({ ...previous, throttleMs: Number(event.target.value) }))}/></label>
       <label className="field">探索事件上限<input aria-label="探索事件上限" type="number" min={0} max={10000000} value={options.maxEvents} onChange={event => setOptions(previous => ({ ...previous, maxEvents: Number(event.target.value) }))}/><small>0 表示不限制事件数</small></label>
     </div>
     <label className="field">Figma 链接 <span className="field-helper">可选</span>
       <input aria-label="Figma 链接" type="url" maxLength={2000} value={options.figmaLink || ''} placeholder="粘贴 Figma 文件夹、文件或画板链接" onChange={event => setOptions(previous => ({ ...previous, figmaLink: event.target.value }))}/>
-      <small>{options.figmaLink?.trim() ? '导入可见画板并匹配设备截图。全部确认覆盖后自动结束，仍可设置时长或事件上限。' : `留空时连续 ${explorationStillEvents} 个事件未发现新的页面或弹窗结构，或先达到时长／事件上限时结束。`}</small>
+      <small>{options.figmaLink?.trim() ? '导入可见画板并匹配设备截图。全部确认覆盖后自动结束，仍可设置时长或事件上限。' : timedStability ? '留空时达到设定时长或探索事件上限后结束。' : `留空时连续 ${explorationStillEvents} 个事件未发现新的页面或弹窗结构，或先达到时长／事件上限时结束。`}</small>
     </label>
     {showLogin && <div className="exploration-login">
       <div className="exploration-login-head"><strong>自动登录 <span className="field-helper">必填</span></strong>
-        <p>探索测试必须填写测试账号和密码；开始前若发现登录页会尝试填入并登录。凭据仅用于本次自动登录，不写入测试报告。</p>
+        <p>填写测试账号和密码。发现登录页时会尝试登录，凭据仅供本次运行使用。</p>
       </div>
       <div className="stability-options">
         <label className="field">账号<span className="field-helper">必填</span><input aria-label="自动登录账号" type="text" autoComplete="off" required value={options.login?.username || ''} placeholder="测试账号 / 用户名 / 手机号" onChange={event => setOptions(previous => ({ ...previous, login: { username: event.target.value, password: previous.login?.password || '' } }))}/></label>

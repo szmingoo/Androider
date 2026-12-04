@@ -7,14 +7,15 @@ import { FigmaConfigPage, VisualComparisonPage } from './VisualComparisonPage';
 import { PerformancePage } from './PerformancePage';
 import { ModelPage } from './ModelPage';
 import { ExplorationPage } from './ExplorationPage';
+import { StabilityLoopPage } from './StabilityLoopPage';
 import { SecurityPage } from './SecurityPage';
 import { SecurityConfigPage } from './SecurityConfigPage';
 import { MinioConfigPage } from './MinioConfigPage';
 import { RegressionPage } from './RegressionPage';
 import { ApkDiffPage } from './ApkDiffPage';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, Download, FileCode2, FileText, FolderOpen, GitCompareArrows, Images, Layers3, Loader2, MonitorSmartphone, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
-import type { AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
+import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, Download, FileCode2, FileText, FolderOpen, GitCompareArrows, Images, Layers3, Loader2, MonitorSmartphone, Pencil, Play, Plus, PlugZap, Power, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
+import type { AppState, Project, Settings, Device, MumuInstanceInfo, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
 import './style.css';
@@ -38,7 +39,7 @@ function App() {
   const [state, setState] = useState<AppState>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('androider.sidebarCollapsed') === 'true'; } catch { return false; } });
   const [settingsExpanded, setSettingsExpanded] = useState(true);
-  const [page, setPage] = useState<'cases' | 'regression' | 'apk-diff' | 'visual' | 'installation' | 'security' | 'exploration' | 'performance' | 'models' | 'devices' | 'database' | 'minio-config' | 'security-config' | 'figma-config'>('cases');
+  const [page, setPage] = useState<'cases' | 'regression' | 'apk-diff' | 'visual' | 'installation' | 'security' | 'exploration' | 'stability-loop' | 'performance' | 'models' | 'devices' | 'database' | 'minio-config' | 'security-config' | 'figma-config'>('cases');
   const [explorationRun, setExplorationRun] = useState<StabilitySummary>();
   const [securityRun, setSecurityRun] = useState<SecurityScan>();
   const [deploying, setDeploying] = useState<Partial<Record<LocalService, boolean>>>({});
@@ -129,7 +130,7 @@ function App() {
     return () => { stopped = true; clearTimeout(timer); };
   }, []);
   useEffect(() => {
-    if (!['installation', 'performance', 'exploration', 'security', 'visual', 'devices'].includes(page)) return;
+    if (!['installation', 'performance', 'exploration', 'stability-loop', 'security', 'visual', 'devices'].includes(page)) return;
     void refreshDevices();
   }, [page]);
   useEffect(() => { localStorage.setItem('selectedDevices', JSON.stringify(selectedDevices)); }, [selectedDevices]);
@@ -196,7 +197,7 @@ function App() {
   const saveRequirement = () => saveProject({ ...stateRef.current!.project, requirement, requirementName });
   const generate = () => attempt(async () => {
     if (!requirement.trim()) throw new Error('请导入需求文档，或在下方粘贴需求内容。');
-    if (!settings.model.model) { setGenerationOpen(false); setPage('models'); throw new Error('请先配置模型。'); }
+    if (!settings.textModel?.model) { setGenerationOpen(false); setPage('models'); throw new Error('请先配置文本模型。'); }
     await saveRequirement(); setGenerating(true); generatingRef.current = true;
     try {
       const generated = await api.generate(requirement);
@@ -222,6 +223,7 @@ function App() {
         <button aria-label="探索测试" title={sidebarCollapsed ? `探索测试${explorationRun ? ' · 测试中' : ''}` : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={`nav-item ${page === 'exploration' ? 'active' : ''}`} onClick={() => setPage('exploration')}><Search size={19}/><span>探索测试</span>{explorationRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
         <button aria-label="页面对比" title={sidebarCollapsed ? '页面对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={`nav-item ${page === 'visual' ? 'active' : ''}`} onClick={() => setPage('visual')}><Images size={19}/><span>页面对比</span></button>
+        <button aria-label="稳定性测试" title={sidebarCollapsed ? '稳定性测试' : undefined} aria-current={page === 'stability-loop' ? 'page' : undefined} className={`nav-item ${page === 'stability-loop' ? 'active' : ''}`} onClick={() => setPage('stability-loop')}><Activity size={19}/><span>稳定性测试</span></button>
         <button aria-label="项目设置" title={sidebarCollapsed ? `项目设置 · ${settingsExpanded ? '收起' : '展开'}` : undefined} className="nav-item settings-parent" aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(previous => !previous)}><Settings2 size={19}/><span>项目设置</span><ChevronDown size={15} className={settingsExpanded ? 'settings-arrow' : 'settings-arrow collapsed'}/></button>
         {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma-config', label: 'Figma 连接配置', icon: PlugZap }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
       </nav>
@@ -230,7 +232,7 @@ function App() {
       <div className="sidebar-foot"><span>Androider</span><span>v{ANDROIDER_VERSION}</span></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'apk-diff': '版本差异', 'minio-config': 'MinIO 连接配置', visual: '页面对比', installation: '安装升级', security: '安全扫描', exploration: '探索测试', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置', 'figma-config': 'Figma 连接配置' }[page]}</span></div></div></header>
+      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'apk-diff': '版本差异', 'minio-config': 'MinIO 连接配置', visual: '页面对比', installation: '安装升级', security: '安全扫描', exploration: '探索测试', 'stability-loop': '稳定性测试', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置', 'figma-config': 'Figma 连接配置' }[page]}</span></div></div></header>
       {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
       {explorationRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>探索测试{explorationRun.status === 'starting' ? '准备中' : explorationRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{explorationRun.packageName} · {explorationRun.deviceId}</span><b>{explorationRun.steps} 个探索事件</b><button className="button" onClick={() => setPage('exploration')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>APK 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
@@ -267,6 +269,7 @@ function App() {
       {page === 'installation' && <InstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} notice={notice}/>}
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'exploration' && <ExplorationPage otherRunning={Boolean(securityRun?.deviceId)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
+      {page === 'stability-loop' && <StabilityLoopPage devices={devices} preferredDevices={selectedDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'security' && <SecurityPage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} otherRunning={Boolean(running || explorationRun)} notice={notice} onConfigure={() => setPage('security-config')}/>}
       {page === 'security-config' && <SecurityConfigPage key="mobsf" running={Boolean(securityRun)} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onDeploy={() => void deploy('mobsf')} notice={notice}/>}
       {page === 'models' && <ModelPage initial={settings} migration={state.modelMigration} onSave={async next => { const saved = await api.saveSettings(next); await refreshState(); return saved; }} notice={notice}/>}
@@ -287,16 +290,93 @@ function App() {
 function DevicePage({ devices, selected, setSelected, busy, connectionError, refresh, onDevices, settings, saveSettings, notice, onImage }: { devices: Device[]; selected: string[]; setSelected: React.Dispatch<React.SetStateAction<string[]>>; busy: boolean; connectionError: string; refresh: () => Promise<void>; onDevices: (devices: Device[]) => void; settings: Settings; saveSettings: (settings: Settings) => Promise<void>; notice: (text: string, error?: boolean) => void; onImage: (image: { title: string; src: string }) => void }) {
   const [address, setAddress] = useState('127.0.0.1:16384');
   const [connecting, setConnecting] = useState(false);
+  const [instances, setInstances] = useState<MumuInstanceInfo[]>();
+  const [instanceError, setInstanceError] = useState('');
+  const [powerChanges, setPowerChanges] = useState<Partial<Record<string, 'starting' | 'stopping'>>>({});
+  const instanceRequest = useRef<Promise<void> | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState('');
   const [logsDevice, setLogsDevice] = useState<Device>();
   const [draft, setDraft] = useState(settings);
-  const selectedCount = selectedDeviceIds(devices, selected).length;
+
+  function refreshInstances() {
+    instanceRequest.current ??= api.mumuInstances().then(found => {
+      setInstances(found);
+      setInstanceError('');
+    }).catch(error => setInstanceError(errorText(error))).finally(() => { instanceRequest.current = null; });
+    return instanceRequest.current;
+  }
+
+  useEffect(() => {
+    void refreshInstances();
+    const timer = setInterval(() => void refreshInstances(), 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  async function changePower(instance: MumuInstanceInfo, poweredOn: boolean) {
+    setPowerChanges(previous => ({ ...previous, [instance.index]: poweredOn ? 'starting' : 'stopping' }));
+    try { await api.setMumuPower(instance.index, poweredOn); }
+    catch (error) { notice(errorText(error), true); }
+    finally {
+      await instanceRequest.current;
+      await Promise.all([refreshInstances(), refresh()]);
+      setPowerChanges(previous => ({ ...previous, [instance.index]: undefined }));
+    }
+  }
+
+  const byDevice = new Map<string, MumuInstanceInfo>();
+  for (const instance of instances ?? []) {
+    const matches = instance.addresses.map(address => findDevice(devices, address));
+    const device = matches.find(match => match?.state === 'device') ?? matches.find(Boolean);
+    if (device && (!byDevice.has(device.id) || byDevice.get(device.id)?.state === 'stopped')) byDevice.set(device.id, instance);
+  }
+  const paired = new Set(byDevice.values());
+  const cards = [
+    ...devices.map(device => {
+      const instance = byDevice.get(device.id);
+      return { instance, device: instance?.state === 'stopped' ? undefined : device };
+    }),
+    ...(instances ?? []).filter(instance => !paired.has(instance)).map(instance => ({ instance, device: undefined }))
+  ].map(card => {
+    const powerChange = card.instance ? powerChanges[card.instance.index] : undefined;
+    return { ...card, powerChange, ready: card.device?.state === 'device' && powerChange !== 'stopping' };
+  }).sort((left, right) => Number(right.ready) - Number(left.ready));
+  const selectedCount = cards.filter(card => card.ready && card.device && selected.includes(card.device.id)).length;
   return <>
-    <div className="page-heading"><div><div className="eyebrow">EMULATOR CONNECTIONS</div><h1>模拟器配置</h1><p>连接 MuMu 多开实例，并发验证不同机型。</p></div><button className="button primary" disabled={busy} onClick={() => void refresh()}><RefreshCw size={16} className={busy ? 'spin' : ''}/>检测模拟器</button></div>
-    <div className="info-banner"><MonitorSmartphone size={20}/><div><strong>启动 MuMu 后即可连接</strong><p>持续检测本机实例并自动重连。飞行模式阻断 ADB 时，会关闭该实例的飞行模式。</p></div><span className="tag">已内置 ADB</span></div>
+    <div className="page-heading"><div><div className="eyebrow">EMULATOR CONNECTIONS</div><h1>模拟器配置</h1><p>管理 MuMu 多开实例，并发验证不同机型。</p></div><button className="button primary" disabled={busy} onClick={() => void Promise.all([refresh(), refreshInstances()])}><RefreshCw size={16} className={busy ? 'spin' : ''}/>检测模拟器</button></div>
+    <div className="info-banner"><MonitorSmartphone size={20}/><div><strong>在实例卡片上启动或关机</strong><p>实例启动后会自动连接 ADB，已连接的实例优先显示。</p></div><span className="tag">已内置 ADB</span></div>
     {connectionError && <p className="error-text" role="status">{connectionError}</p>}
+    {instanceError && <p className="error-text" role="status">无法读取 MuMu 实例列表。{instanceError}</p>}
     {devices.some(device => device.state === 'unauthorized') && <p className="error-text" role="status">请在待授权的 MuMu 实例中确认“允许 USB 调试”，Androider 会自动重连。</p>}
-    <section className="devices-section"><div className="section-heading"><h2>可用实例 <span className="count-pill">{devices.length}</span></h2><span>{selectedCount} 台已选中 · 每台执行完整的所选用例</span></div><div className="device-grid">{devices.map(device => <article key={device.id} className={`device-card ${selected.includes(device.id) ? 'selected' : ''}`}><label className="device-card-top"><span className="device-icon"><MonitorSmartphone size={29}/></span><input type="checkbox" aria-label={`选择实例 ${device.id}`} disabled={device.state !== 'device'} checked={selected.includes(device.id)} onChange={e => setSelected(previous => e.target.checked ? [...previous, device.id] : previous.filter(id => id !== device.id))}/></label><h3>{device.label}</h3><code>{device.id}</code><div className="device-card-bottom"><span className={`device-state ${device.state === 'device' ? 'online' : ''}`}><span/>{device.state === 'device' ? '已连接' : device.state === 'offline' ? '离线' : '待授权'}</span><div className="device-card-actions"><button className="text-link" disabled={device.state !== 'device' || !!snapshotBusy} onClick={() => { setSnapshotBusy(device.id); api.screenshot(device.id).then(src => onImage({ title: `实时截图 · ${device.id}`, src })).catch(error => notice(errorText(error), true)).finally(() => setSnapshotBusy('')); }}>{snapshotBusy === device.id ? <Loader2 size={14} className="spin"/> : <MonitorSmartphone size={14}/>}查看截图</button><button className="text-link" disabled={device.state !== 'device'} onClick={() => setLogsDevice(device)}><FileText size={14}/>查看运行日志</button></div></div></article>)}</div>{!devices.length && <div className="device-empty"><MonitorSmartphone size={35}/><h3>{busy ? '正在检测 MuMu 实例…' : '尚未连接到模拟器实例'}</h3><p>启动 MuMu 实例后，Androider 会自动尝试连接。<br/>使用自定义端口时，也可以在下方手工连接。</p></div>}</section>
+    <section className="devices-section"><div className="section-heading"><h2>模拟器实例 <span className="count-pill">{cards.length}</span></h2><span>{selectedCount} 台已选中 · 每台执行完整的所选用例</span></div>
+      <div className="device-grid">{cards.map(({ device, instance, ready, powerChange }) => {
+        const label = instance?.name ?? device?.label;
+        const selectedCard = device ? selected.includes(device.id) : false;
+        const start = instance?.state === 'stopped';
+        const status = ready ? '已连接' : device?.state === 'unauthorized' ? '待授权' : device ? '离线'
+          : instance?.state === 'running' ? '等待连接' : start ? '未启动' : '启动中';
+        return <article key={instance ? `mumu-${instance.index}` : device?.id} className={`device-card${selectedCard ? ' selected' : ''}`}>
+          <label className="device-card-top"><span className="device-icon"><MonitorSmartphone size={29}/></span>
+            {device && <input type="checkbox" aria-label={`选择实例 ${device.id}`} disabled={!ready} checked={selectedCard} onChange={e => setSelected(previous => e.target.checked ? [...previous, device.id] : previous.filter(id => id !== device.id))}/>}
+          </label>
+          <h3>{label}</h3>
+          {device && instance && device.label !== label && <p className="device-model">{device.label}</p>}
+          <code>{device?.id ?? (instance && `实例 ${instance.index}${instance.androidVersion ? ` · Android ${instance.androidVersion}` : ''}`)}</code>
+          <div className="device-card-bottom">
+            <span className={`device-state${ready ? ' online' : ''}`}><span/>{powerChange === 'starting' ? '启动中' : powerChange === 'stopping' ? '关机中' : status}</span>
+            <div className="device-card-actions">
+              {device && <>
+                <button className="text-link" disabled={!ready || !!snapshotBusy} onClick={() => { setSnapshotBusy(device.id); api.screenshot(device.id).then(src => onImage({ title: `实时截图 · ${device.id}`, src })).catch(error => notice(errorText(error), true)).finally(() => setSnapshotBusy('')); }}>{snapshotBusy === device.id ? <Loader2 size={14} className="spin"/> : <MonitorSmartphone size={14}/>}查看截图</button>
+                <button className="text-link" disabled={!ready} onClick={() => setLogsDevice(device)}><FileText size={14}/>查看运行日志</button>
+              </>}
+              {instance && <button className="text-link" disabled={Boolean(powerChange)} onClick={() => void changePower(instance, start)}>
+                {powerChange ? <Loader2 size={14} className="spin"/> : start ? <Play size={14}/> : <Power size={14}/>} {start ? '启动模拟器' : '关闭模拟器'}
+              </button>}
+            </div>
+          </div>
+        </article>;
+      })}</div>
+      {!cards.length && <div className="device-empty"><MonitorSmartphone size={35}/><h3>{busy || (!instances && !instanceError) ? '正在检测 MuMu 实例…' : '未检测到模拟器实例'}</h3><p>可在 MuMu 中新建实例，或在下方填写本机 ADB 地址。</p></div>}
+    </section>
     <section className="config-card manual-connect"><div><h2>手工连接实例</h2><p>自动检测未找到时，填写 MuMu 实例的本机 ADB 地址。</p></div><div className="input-with-button"><input aria-label="ADB 地址" value={address} onChange={e => setAddress(e.target.value)} placeholder="127.0.0.1:16384"/><button className="button" disabled={connecting} onClick={() => { setConnecting(true); api.connect(address).then(found => { onDevices(found); const target = findDevice(found, address); if (target?.state === 'device') { setSelected(previous => selectedDeviceIds(found, [...previous, target.id])); notice('实例已连接并选中'); } }).catch(error => notice(errorText(error), true)).finally(() => setConnecting(false)); }}>{connecting ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}连接实例</button></div></section>
     <section className="config-card execution-config"><header><span className="stat-icon purple"><Layers3 size={21}/></span><div><h2>执行设置</h2><p>多实例并行，同一实例内按用例顺序执行。</p></div></header><div className="execution-fields"><label className="field">最大并发实例数<input type="number" min={1} max={16} aria-label="最大并发实例数" value={draft.maxConcurrency} onChange={e => setDraft({ ...draft, maxConcurrency: Number(e.target.value) })}/><small>本地模型算力有限时可调低，范围 1–16。</small></label><label className="field">单条用例超时（秒）<input type="number" min={30} max={3600} value={draft.caseTimeout} onChange={e => setDraft({ ...draft, caseTimeout: Number(e.target.value) })}/><small>超时会终止该条用例，范围 30–3600。</small></label><label className="field">应用包名（可选）<input placeholder="com.example.app" value={draft.packageName} onChange={e => setDraft({ ...draft, packageName: e.target.value })}/><small>填写后每条用例开始时自动打开应用。</small></label></div><footer><label className="checkbox-label"><input type="checkbox" checked={draft.continueOnFailure} onChange={e => setDraft({ ...draft, continueOnFailure: e.target.checked })}/>用例失败后继续执行该实例的后续用例</label><button className="button primary" onClick={() => void saveSettings({ ...settings, maxConcurrency: draft.maxConcurrency, caseTimeout: draft.caseTimeout, packageName: draft.packageName, continueOnFailure: draft.continueOnFailure }).then(() => notice('执行设置已保存')).catch(error => notice(errorText(error), true))}><Check size={16}/>保存执行设置</button></footer></section>
     {logsDevice && <Modal wide title="实例运行日志" subtitle={`${logsDevice.label} · ${logsDevice.id} · Android 运行日志`} onClose={() => setLogsDevice(undefined)} footer={<button className="button" onClick={() => setLogsDevice(undefined)}>关闭日志</button>}><DeviceLogs key={logsDevice.id} deviceId={logsDevice.id}/></Modal>}

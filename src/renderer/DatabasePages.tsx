@@ -39,8 +39,25 @@ export function DatabasePage({ state, deploying, deploymentRevision, onDeploy, o
       </fieldset>
       {deploying && <p className="security-hint" role="status">正在部署本机 PostgreSQL。首次部署需要下载镜像，请保持 Docker Desktop 运行。</p>}
       {reply && <div className="connection-reply" style={{ marginTop: 16 }}><Check size={16}/>{reply}</div>}{state.database.error && <div className="error-banner">{state.database.error}</div>}
-      <footer>{state.database.config.enabled && <button className="button primary" disabled={disabled} onClick={() => void task('reconnect', async () => { const next = await api.databaseConnect(); onState(next); notice(['数据库已重新连接，待补写结果已同步', ...connectionNotes(next)].join('；')); })}>{busy === 'reconnect' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}重新连接</button>}<button className="button" disabled={disabled} onClick={() => void task('test', async () => setReply(await api.databaseTest(draft)))}>{busy === 'test' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}测试连接</button>{state.database.config.enabled ? <button className="button" disabled={disabled} onClick={() => void task('disconnect', async () => { onState(await api.databaseDisconnect()); notice('已切回本地文件模式'); })}><Unplug size={15}/>断开数据库</button> : <button className="button primary" disabled={disabled} onClick={() => void task('connect', async () => { await save(); const next = await api.databaseConnect(); onState(next); notice(['已连接数据库并载入用例与最近结果', ...connectionNotes(next)].join('；')); })}>{busy === 'connect' ? <Loader2 size={15} className="spin"/> : <Database size={15}/>}连接并使用</button>}</footer>
-    </section><section className="config-card database-side"><header><span className="stat-icon blue"><FileCode2 size={21}/></span><div><h2>首次使用自己的数据库</h2><p>先建表，再连接工作空间</p></div></header><ol><li>在服务器上创建 PostgreSQL 数据库与用户。</li><li>填写左侧连接信息，点击“保存配置”。</li><li>点击“执行 SQL”，连接通过后自动初始化或升级表结构。</li><li>完成后点击“连接并使用”载入数据库工作空间。</li></ol><button className="button" disabled={disabled} onClick={() => void task('initialize', async () => { await save(); const next = await api.databaseInitialize(); setDraft(next.database.config); setPasswordVisible(false); onState(next); setReply('初始化 SQL 已执行，数据库结构已就绪。'); notice('初始化 SQL 执行完成'); })}>{busy === 'initialize' ? <Loader2 size={16} className="spin"/> : <SquareTerminal size={16}/>}执行 SQL</button><h3>已有数据</h3><p>连接后载入数据库中的用例和结果。本地数据保留在当前电脑，可先导出 JSON，再连接数据库导入。</p><h3>最近报告保留策略</h3><p>每条用例保留最近一次报告，批量运行保留最近一次汇总。数据库中的旧记录、报告附件和本地旧文件自动清理。</p><h3>连接要求</h3><p>填写当前电脑能够访问的 PostgreSQL 服务器地址。数据库及账号由管理员提前创建，账号需要相应的建表或升级权限。重复执行初始化 SQL 会保留已有用例和报告。</p></section></div>
+      <footer>
+        {state.database.config.enabled && <button className="button primary" disabled={disabled} onClick={() => void task('reconnect', async () => { const next = await api.databaseConnect(); onState(next); notice(['数据库已重新连接，待补写结果已同步', ...connectionNotes(next)].join('；')); })}>{busy === 'reconnect' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}重新连接</button>}
+        <button className="button" disabled={disabled} onClick={() => void task('test', async () => {
+          setReply('');
+          setReply(await api.databaseTest(draft));
+        })}>{busy === 'test' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}测试连接</button>
+        {state.database.config.enabled ? <button className="button" disabled={disabled} onClick={() => void task('disconnect', async () => { onState(await api.databaseDisconnect()); notice('已切回本地文件模式'); })}><Unplug size={15}/>断开数据库</button> : <button className="button primary" disabled={disabled} onClick={() => void task('connect', async () => { await save(); const next = await api.databaseConnect(); onState(next); notice(['已连接数据库并载入用例与最近结果', ...connectionNotes(next)].join('；')); })}>{busy === 'connect' ? <Loader2 size={15} className="spin"/> : <Database size={15}/>}连接并使用</button>}
+      </footer>
+    </section><section className="config-card database-side">
+      <header><span className="stat-icon blue"><FileCode2 size={21}/></span><div><h2>使用 PostgreSQL</h2><p>「测试连接」验证服务器和账号。填写数据库名称后，即可初始化或连接工作空间。</p></div></header>
+      <h3>已有 Androider 工作空间</h3><p>直接载入数据库里的用例与最近结果。本地工作空间保留在当前电脑，断开数据库后恢复。</p>
+      <h3>首次在该数据库使用 Androider</h3><p>点击「执行 SQL」初始化 Androider 表。目标数据库缺失时会先创建数据库，已有库直接使用。账号需要相应的建库或建表权限。</p>
+      <button className="button" disabled={disabled} onClick={() => void task('initialize', async () => {
+        setReply('');
+        await save(); const next = await api.databaseInitialize(); setDraft(next.database.config); setPasswordVisible(false); onState(next);
+        setReply('数据库和 Androider 表已就绪。'); notice('数据库初始化完成');
+      })}>{busy === 'initialize' ? <Loader2 size={16} className="spin"/> : <SquareTerminal size={16}/>}执行 SQL</button>
+      <h3>最近报告保留策略</h3><p>每条用例保留最近一次报告，批量运行保留最近一次汇总。过期的记录、报告附件和本地旧文件会自动清理。</p>
+    </section></div>
   </>;
 }
 

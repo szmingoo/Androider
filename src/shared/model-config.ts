@@ -13,6 +13,21 @@ export const modelProviders = {
 
 export type ModelProvider = keyof typeof modelProviders;
 export type WorkspaceModel = ModelConfig & { provider: ModelProvider; legacyFamily?: string };
+export type ModelKind = 'text' | 'vision';
+export const modelKindLabels = { text: '文本模型', vision: '多模态模型' } as const;
+export const emptyTextModel: WorkspaceModel = { provider: 'local', baseUrl: modelProviders.local.baseUrl, model: '', apiKey: '' };
+
+export interface LmStudioStartResult {
+  models: string[];
+  instanceId?: string;
+}
+
+export function isLocalLmStudioTarget({ provider, baseUrl }: WorkspaceModel) {
+  if (provider !== 'local' || !URL.canParse(baseUrl)) return false;
+  const url = new URL(baseUrl);
+  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    && /^\/(?:v1(?:\/chat\/completions)?\/?)?$/.test(url.pathname);
+}
 
 export function inferModelProvider(baseUrl: string): ModelProvider {
   const host = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : '';

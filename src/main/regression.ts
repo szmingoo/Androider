@@ -1,4 +1,3 @@
-import { fork, execFile, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdir, readFile, lstat, realpath } from 'node:fs/promises';
@@ -7,9 +6,10 @@ import { atomicWrite } from './atomic-write';
 import { redact } from './domain';
 import { maxRegressionYamlBytes, minioStorage } from './minio-config';
 import { validateRegressionYaml } from './regression-yaml';
+import { executeRegression } from './regression-execution';
 import { captureRegressionImage, RegressionRecorder } from './regression-recorder';
 import type { Device, Settings } from '../shared/types';
-import type { MinioConfig, RegressionInput, RegressionRecording, RegressionRow, RegressionRun, RegressionState, RegressionStep } from '../shared/regression';
+import type { MinioConfig, RegressionInput, RegressionRecording, RegressionRow, RegressionRun, RegressionState } from '../shared/regression';
 
 type ObjectReference = { endpoint: string; bucket: string; key: string; digest: string };
 type SavedRun = RegressionRun & { reportPath?: string };
@@ -21,7 +21,7 @@ type Recording = Omit<RegressionRow, 'revision' | 'runs'> & {
 };
 type Workspace = { rows: Recording[] };
 type PreviousRecording = Omit<Recording, 'status'> & { status: Recording['status'] | 'recording' | 'cancelled' };
-type Running = { row: Recording; run: SavedRun; cancelled: boolean; child?: ChildProcess; done?: Promise<void> };
+type Running = { row: Recording; run: SavedRun; abort: AbortController; done?: Promise<void> };
 
 const hash = (content: string) => createHash('sha256').update(content).digest('hex');
 const noFile = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
@@ -290,7 +290,7 @@ export class Regressions {
       id: randomUUID(), deviceId: device.id, packageName, startedAt: new Date().toISOString(),
       status: 'running', message: '正在从 MinIO 下载脚本…', revision: reference.key, steps: []
     };
-    const active: Running = { row, run, cancelled: false };
+    const active: Running = { row, run, abort: new AbortController() };
     this.active = active;
     row.runs.unshift(run);
     try { this.checkpoint(); }
@@ -307,62 +307,31 @@ export class Regressions {
 
   private async execute(active: Running, reference: ObjectReference, settings: Settings) {
     const { row, run } = active;
+    const signal = active.abort.signal;
     try {
       const yaml = await this.download(reference);
-      if (active.cancelled) return;
+      signal.throwIfAborted();
       const validated = validateRegressionYaml(yaml, run.packageName);
       const reportDir = path.join(this.root, 'reports', run.id);
-      await mkdir(reportDir, { recursive: true });
-      if (active.cancelled) return;
-      run.message = '正在连接 MuMu 实例…';
-      this.publish();
-      const child = fork(this.options.workerPath, [], { execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, cwd: reportDir, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
-      active.child = child;
-      await new Promise<void>((resolve, reject) => {
-        let result: { status: string; error?: string; report?: string } | undefined;
-        let steps: RegressionStep[] = [];
-        let timedOut = false;
-        const timer = setTimeout(() => { timedOut = true; this.kill(child); }, settings.caseTimeout * 1000);
-        child.on('message', (message: any) => {
-          if (message.type === 'result') result = message;
-          if (message.type === 'regression-steps') steps = message.steps;
-          if (message.type === 'progress') { run.message = this.error(message.progress.message); this.publish(); }
-        });
-        child.once('error', reject);
-        child.once('close', () => {
-          clearTimeout(timer);
-          run.steps = steps;
-          if (result?.report && within(reportDir, result.report) && fs.existsSync(result.report)) run.reportPath = result.report;
-          if (active.cancelled) return resolve();
-          if (timedOut) return reject(new Error('回放超过 ' + settings.caseTimeout + ' 秒。'));
-          if (!result) return reject(new Error('回放进程异常退出。'));
-          if (result.status !== 'passed') return reject(new Error(result.error || '脚本回放失败。'));
-          resolve();
-        });
-        child.send({ testCase: { id: 0, name: row.name, steps: '', expected: '' }, settings, deviceId: run.deviceId,
-          adbPath: this.options.adbPath, reportDir, yaml: validated.playback, yamlLaunch: validated.launch }, error => { if (error) reject(error); });
+      const result = await executeRegression({ ...this.options, name: row.name, deviceId: run.deviceId, settings, reportDir,
+        yaml: validated.playback, launch: validated.launch, signal, progress: message => { run.message = this.error(message); this.publish(); }
       });
-      if (!active.cancelled) Object.assign(run, { status: 'passed', message: '回放通过。' });
+      run.steps = result.steps;
+      if (result.report && within(reportDir, result.report) && fs.existsSync(result.report)) run.reportPath = result.report;
+      Object.assign(run, { status: result.status, message: this.error(result.message) });
     } catch (error) {
-      if (!active.cancelled) Object.assign(run, { status: 'failed', message: this.error(error) });
+      if (!signal.aborted) Object.assign(run, { status: 'failed', message: this.error(error) });
     } finally {
-      if (active.cancelled) Object.assign(run, { status: 'cancelled', message: '已停止回放。' });
+      if (signal.aborted) Object.assign(run, { status: 'cancelled', message: '已停止回放。' });
       run.finishedAt = new Date().toISOString();
       this.active = undefined;
       try { this.checkpoint(); } catch { run.message += ' 运行记录暂时无法保存。'; this.publish(); }
     }
   }
 
-  private kill(child: ChildProcess) {
-    if (!child.pid || child.exitCode !== null) return;
-    if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => undefined);
-    else child.kill('SIGKILL');
-  }
-
   async stop(runId?: string) {
     if (!this.active || (runId !== undefined && this.active.run.id !== runId)) return;
-    this.active.cancelled = true;
-    if (this.active.child) this.kill(this.active.child);
+    this.active.abort.abort();
     await this.active.done;
   }
 

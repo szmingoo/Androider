@@ -31,6 +31,8 @@ export interface RegressionStep {
   index: number;
   status: 'passed' | 'failed' | 'skipped';
   durationMs?: number;
+  startedAt?: string;
+  endedAt?: string;
 }
 
 export interface RegressionRecording {

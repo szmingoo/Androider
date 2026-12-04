@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto';
 import { decryptCredential } from './credentials';
 import { atomicWrite } from './atomic-write';
 import type { Project, Settings, Run } from '../shared/types';
-import { inferModelProvider } from '../shared/model-config';
+import { inferModelProvider, type WorkspaceModel } from '../shared/model-config';
+
+type StoredModel = Partial<WorkspaceModel> & { baseUrl: string; encryptedKey?: string; family?: string };
 
 export class Store {
   project: Project = structuredClone(emptyProject);
@@ -52,26 +54,25 @@ export class Store {
     const settingsFile = path.join(dataPath, 'settings.json');
     if (fs.existsSync(settingsFile)) {
       const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-      let configured = settings.model;
-      let legacyFamily = configured?.legacyFamily;
+      let configured: StoredModel | undefined = settings.model;
+      const text: StoredModel | undefined = settings.textModel ?? (!configured ? settings.text : undefined);
       if (!configured) {
         this.legacyModelSettings = true;
-        if (settings.vision?.model?.trim() && settings.vision?.baseUrl) configured = settings.vision;
-        else configured = settings.text || defaultSettings.model;
-        legacyFamily = configured.family;
-        if (settings.text && settings.vision) {
-          const sameService = settings.text.baseUrl?.trim().replace(/\/$/, '') === settings.vision.baseUrl?.trim().replace(/\/$/, '');
-          const sameModel = sameService && settings.text.model?.trim() === settings.vision.model?.trim();
-          if (!configured.encryptedKey && !configured.apiKey && sameModel) configured = settings.text;
-          if (!sameModel) this.modelMigration = `旧版分别配置了用例生成和执行模型。工作台已优先沿用${configured === settings.vision ? '执行' : '生成'}模型 ${configured.model}，保存新配置时会备份原设置。`;
-        }
+        configured = settings.vision?.baseUrl ? settings.vision : defaultSettings.model;
+        if (settings.text && settings.vision) this.modelMigration = '已载入旧版用例生成和界面执行模型。保存配置时会备份旧设置。';
       }
-      const credential = decryptCredential(configured.encryptedKey, settingsFile, '模型 API Key');
-      if (credential.warning) this.credentialWarnings.push(credential.warning);
-      this.settings = validateSettings({ ...settings, model: {
-        ...configured, legacyFamily, provider: configured.provider || inferModelProvider(configured.baseUrl),
-        apiKey: configured.encryptedKey ? credential.value : configured.apiKey || ''
-      } });
+      const loadModel = (source: StoredModel, label: string): WorkspaceModel => {
+        const credential = decryptCredential(source.encryptedKey, settingsFile, label);
+        if (credential.warning) this.credentialWarnings.push(credential.warning);
+        return {
+          provider: source.provider || inferModelProvider(source.baseUrl), baseUrl: source.baseUrl, model: source.model || '',
+          legacyFamily: source.legacyFamily || source.family,
+          apiKey: source.encryptedKey ? credential.value : source.apiKey || ''
+        };
+      };
+      this.settings = validateSettings({ ...settings, model: loadModel(configured ?? defaultSettings.model, '多模态模型 API Key'),
+        textModel: text?.baseUrl && text.model?.trim() ? loadModel(text, '文本模型 API Key') : undefined
+      });
     }
     this.save();
     cleanOrphanReports(dataPath, this.runs);
@@ -82,15 +83,18 @@ export class Store {
   save() { this.atomic('workspace.json', JSON.stringify({ project: this.project, runs: this.runs, pendingRunIds: this.pendingRunIds }, null, 2)); }
   saveSettings(settings: Settings) {
     const validated = validateSettings(settings);
-    const { apiKey, ...model } = validated.model;
-    if (apiKey && !safeStorage.isEncryptionAvailable()) throw new Error('Windows 凭据加密不可用，无法保存 API Key。');
-    const encryptedKey = apiKey ? safeStorage.encryptString(apiKey).toString('base64') : '';
+    const encryptModel = ({ apiKey, ...model }: WorkspaceModel) => {
+      if (apiKey && !safeStorage.isEncryptionAvailable()) throw new Error('Windows 凭据加密不可用，无法保存 API Key。');
+      return { ...model, encryptedKey: apiKey ? safeStorage.encryptString(apiKey).toString('base64') : '' };
+    };
     if (this.legacyModelSettings) {
       const file = path.join(this.dataPath, 'settings.json');
       try { fs.copyFileSync(file, file + '.legacy-models-backup', fs.constants.COPYFILE_EXCL); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
-    this.atomic('settings.json', JSON.stringify({ ...validated, model: { ...model, encryptedKey } }, null, 2));
+    this.atomic('settings.json', JSON.stringify({ ...validated, model: encryptModel(validated.model),
+      textModel: validated.textModel ? encryptModel(validated.textModel) : undefined
+    }, null, 2));
     this.settings = validated;
     this.legacyModelSettings = false;
     this.modelMigration = undefined;

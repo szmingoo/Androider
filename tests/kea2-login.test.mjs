@@ -35,10 +35,10 @@ def node(parent, x, widget="TextView", resource="", **attributes):
     return SubElement(parent, "node", {"package": package, "class": "android.widget." + widget,
         "bounds": f"[{x},0][{x + 10},10]", "resource-id": resource, **attributes})
 
-def login_page(account=""):
+def login_page(account="", password_text=""):
     root = Element("hierarchy")
     node(root, 10, "EditText", "com.example.app:id/username", hint="账号", text=account, editable="true")
-    node(root, 20, "EditText", "com.example.app:id/password", hint="密码", password="true", editable="true")
+    node(root, 20, "EditText", "com.example.app:id/password", hint="密码", text=password_text, password="true", editable="true")
     node(root, 30, "Button", "com.example.app:id/login", text="登录", clickable="true")
     return root
 
@@ -64,6 +64,7 @@ assert advance(login_page("tester")) and device.actions[-1] == ("text", "secret1
 assert advance(login_page("tester")) and device.actions[-1] == ("click", "selector")
 assert advance(home()) is False
 assert guide.done and guide.status == "submitted" and reports[-1]["status"] == "submitted"
+assert device.actions == [("text", ""), ("text", "tester"), ("text", ""), ("text", "secret123"), ("click", "selector")]
 
 failed = LoginGuide(package, "tester", "secret123", lambda **d: reports.append(d))
 failed.finish("failed", "登录未完成")
@@ -87,11 +88,19 @@ for _ in range(10):
     stuck.advance(tostring(login_page("tester")), device)
 assert stuck.done and stuck.status == "failed" and "仍停留在登录页" in reports[-1]["reason"]
 
+switching = LoginGuide(package, "tester", "secret123", lambda **d: reports.append(d))
+switching.bootstrap(tostring(login_page()), device)
+switching.advance(tostring(login_page("tester")), device)
+switching.advance(tostring(login_page("tester")), device)
+assert switching.phase == "verify"
+assert switching.advance(tostring(outside()), device) is False and not switching.done
+assert switching.advance(tostring(home()), device) is False and switching.status == "submitted"
+
 timed_out = LoginGuide(package, "tester", "secret123", lambda **d: reports.append(d))
 timed_out.bootstrap(tostring(login_page()), device)
 timed_out.waits = 41
 assert timed_out.advance(tostring(login_page("tester")), device) is False
-assert timed_out.done and timed_out.status == "failed" and "超时" in reports[-1]["reason"]
+assert timed_out.done and timed_out.status == "failed" and "填写密码输入框" in reports[-1]["reason"]
 
 def prefilled():
     root = Element("hierarchy")
@@ -103,7 +112,9 @@ def prefilled():
 device.actions = []
 ready = LoginGuide(package, "tester", "secret123", lambda **d: reports.append(d))
 assert ready.bootstrap(tostring(prefilled()), device)
-assert ready.phase == "submit" and device.actions == []
+assert ready.phase == "fill_password" and device.actions == [("text", ""), ("text", "tester")]
+assert ready.advance(tostring(login_page("tester", "••••••")), device)
+assert ready.phase == "submit" and device.actions[-2:] == [("text", ""), ("text", "secret123")]
 
 def login_error():
     root = login_page("tester")
@@ -111,7 +122,7 @@ def login_error():
     return root
 
 err = LoginGuide(package, "tester", "secret123", lambda **d: reports.append(d))
-err.bootstrap(tostring(login_page()), device)
+assert err.bootstrap(tostring(login_error()), device)
 err.phase = "verify"
 assert err.advance(tostring(login_error()), device) is False
 assert err.done and err.status == "failed" and "账号或密码错误" in reports[-1]["reason"]
@@ -185,7 +196,7 @@ assert by_id.done and by_id.status == "submitted" and ("text", "secret123") in d
 device.actions = []
 password_only = login(form(button_text="进入", password_only=True))
 assert password_only.done and password_only.status == "submitted"
-assert device.actions == [("text", "secret123"), ("click", "selector")]
+assert device.actions == [("text", ""), ("text", "secret123"), ("click", "selector")]
 
 for text in ("取消登录", "返回", "忘记密码"):
     assert not LoginScreen(tostring(form(button_text=text)), package).is_login_page()
@@ -198,6 +209,8 @@ assert skipped.done and skipped.status == "skipped"
 assert skipped.rearm(tostring(home())) is False
 assert skipped.rearm(tostring(form(button_text="提交"))) is True
 assert not skipped.done and skipped.phase == "fill_account" and skipped.login_page_seen
+assert skipped.advance(tostring(form(button_text="提交")), device) is True
+assert skipped.phase == "fill_password" and device.actions[-2:] == [("text", ""), ("text", "tester")]
 assert skipped.advance(tostring(form(button_text="提交")), device) is True
 assert skipped.phase == "submit" and ("text", "secret123") in device.actions
 
@@ -222,6 +235,7 @@ assert LoginGuide.display_id(display_device, package) == 19
 display_guide = LoginGuide(package, "tester", "secret123", lambda **d: reports.append(d))
 display_root = form(button_text="提交")
 display_guide.bootstrap(tostring(display_root), display_device)
+display_guide.advance(tostring(display_root), display_device)
 display_guide.advance(tostring(display_root), display_device)
 assert display_guide.phase == "verify"
 assert any(command.startswith("input -d 19 tap ") for command in display_device.shells)

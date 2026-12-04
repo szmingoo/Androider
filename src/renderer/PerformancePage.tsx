@@ -134,14 +134,18 @@ export function PerformancePage({ devices, devicesBusy, refreshDevices, preferre
   </>;
 }
 
-export function PerformanceChart({ samples, metric, title, color }: { samples: PerformancePoint[]; metric: 'cpuPercent' | 'memoryPercent'; title: string; color: string }) {
+export function PerformanceChart<T extends { at: number; elapsedMs: number }>({ samples, metric, title, color, emptyText = '正在等待第一个采样点…' }: {
+  samples: T[]; metric: keyof T; title: string; color: string; emptyText?: string;
+}) {
   const [hovered, setHovered] = useState<number>();
   const width = 660, height = 260, left = 52, right = 18, top = 22, bottom = 46;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const unit = String(metric).endsWith('Percent') ? '%' : ' MB';
+  const read = (point?: T) => point?.[metric] as number | null | undefined;
   const chart = useMemo(() => {
-    const maxY = Math.max(10, Math.ceil(samples.reduce((peak, point) => Math.max(peak, point[metric] ?? 0), 0) / 10) * 10);
+    const maxY = Math.max(10, Math.ceil(samples.reduce((peak, point) => Math.max(peak, read(point) ?? 0), 0) / 10) * 10);
     const maxX = Math.max(1000, samples.at(-1)?.elapsedMs || 0);
-    const x = (point: PerformancePoint) => left + point.elapsedMs / maxX * plotWidth;
+    const x = (point: T) => left + point.elapsedMs / maxX * plotWidth;
     const y = (value: number) => top + plotHeight - value / maxY * plotHeight;
     const selected = new Set<number>();
     const size = Math.max(1, Math.ceil(samples.length / 300));
@@ -149,34 +153,34 @@ export function PerformanceChart({ samples, metric, title, color }: { samples: P
       let min = i, max = i;
       selected.add(i); selected.add(Math.min(i + size - 1, samples.length - 1));
       for (let j = i; j < Math.min(i + size, samples.length); j++) {
-        const value = samples[j][metric];
-        if (value === null) { selected.add(j); continue; }
-        if (samples[min][metric] === null || value < samples[min][metric]!) min = j;
-        if (samples[max][metric] === null || value > samples[max][metric]!) max = j;
+        const value = read(samples[j]);
+        if (value == null) { selected.add(j); continue; }
+        if (read(samples[min]) == null || value < read(samples[min])!) min = j;
+        if (read(samples[max]) == null || value > read(samples[max])!) max = j;
       }
       selected.add(min); selected.add(max);
     }
     let path = '', connected = false;
     for (const index of [...selected].sort((a, b) => a - b)) {
-      const point = samples[index], value = point[metric];
-      if (value === null) { connected = false; continue; }
+      const point = samples[index], value = read(point);
+      if (value == null) { connected = false; continue; }
       path += `${connected ? 'L' : 'M'}${x(point).toFixed(2)},${y(value).toFixed(2)} `; connected = true;
     }
     return { maxX, maxY, x, y, path };
   }, [samples, metric]);
   const point = hovered === undefined ? undefined : samples[hovered];
-  return <section className="performance-chart"><header><h2>{title}</h2><span>单位：% · 已采集 {samples.length} 点</span></header>{samples.length ? <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}波动图`} onPointerLeave={() => setHovered(undefined)} onPointerMove={event => {
+  return <section className="performance-chart"><header><h2>{title}</h2><span>单位：{unit.trim()} · 已采集 {samples.filter(sample => read(sample) != null).length} 点</span></header>{samples.some(sample => read(sample) != null) ? <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}波动图`} onPointerLeave={() => setHovered(undefined)} onPointerMove={event => {
     const bounds = event.currentTarget.getBoundingClientRect();
     const target = Math.max(0, Math.min(chart.maxX, ((event.clientX - bounds.left) / bounds.width * width - left) / plotWidth * chart.maxX));
     let low = 0, high = samples.length - 1;
     while (low < high) { const mid = Math.floor((low + high) / 2); if (samples[mid].elapsedMs < target) low = mid + 1; else high = mid; }
     setHovered(low > 0 && Math.abs(samples[low - 1].elapsedMs - target) < Math.abs(samples[low].elapsedMs - target) ? low - 1 : low);
   }}>
-    <title>{title}随监控时间变化，横轴为已用时间，纵轴为百分比</title>
-    {Array.from({ length: 5 }, (_, i) => { const value = chart.maxY * i / 4; return <g key={i}><line x1={left} x2={width - right} y1={chart.y(value)} y2={chart.y(value)} className="performance-gridline"/><text x={left - 9} y={chart.y(value) + 4} textAnchor="end">{value.toFixed(value < 10 ? 1 : 0)}%</text><text x={left + plotWidth * i / 4} y={height - 23} textAnchor="middle">{duration(chart.maxX * i / 4)}</text></g>; })}
+    <title>{title}随监控时间变化</title>
+    {Array.from({ length: 5 }, (_, i) => { const value = chart.maxY * i / 4; return <g key={i}><line x1={left} x2={width - right} y1={chart.y(value)} y2={chart.y(value)} className="performance-gridline"/><text x={left - 9} y={chart.y(value) + 4} textAnchor="end">{value.toFixed(value < 10 ? 1 : 0)}{unit === '%' ? '%' : ''}</text><text x={left + plotWidth * i / 4} y={height - 23} textAnchor="middle">{duration(chart.maxX * i / 4)}</text></g>; })}
     <text x={left + plotWidth / 2} y={height - 3} textAnchor="middle">监控时间（分:秒）</text>
     <path d={chart.path} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round"/>
-    {samples.at(-1)?.[metric] != null && <circle cx={chart.x(samples.at(-1)!)} cy={chart.y(samples.at(-1)![metric]!)} r={3} fill={color}/>}
-    {point && <g><line x1={chart.x(point)} x2={chart.x(point)} y1={top} y2={height - bottom} stroke={color} strokeDasharray="3 3"/>{point[metric] !== null && <circle cx={chart.x(point)} cy={chart.y(point[metric]!)} r={4} fill={color}/>}<g transform={`translate(${Math.min(width - 210, Math.max(left, chart.x(point) - 95))},${top + 2})`}><rect width={190} height={metric === 'memoryPercent' ? 66 : 48} rx={5} className="performance-tooltip"/><text x={10} y={18}>已用时 {duration(point.elapsedMs)} · {percent(point[metric])}</text><text x={10} y={35}>{new Date(point.at).toLocaleTimeString('zh-CN', { hour12: false })}</text>{metric === 'memoryPercent' && <text x={10} y={53}>PSS {point.memoryPssMb.toFixed(1)} MB</text>}</g></g>}
-  </svg> : <div className="performance-chart-empty">正在等待第一个采样点…</div>}</section>;
+    {samples.map((sample, index) => read(sample) != null && (index === samples.length - 1 || read(samples[index - 1]) == null && read(samples[index + 1]) == null) && <circle key={index} cx={chart.x(sample)} cy={chart.y(read(sample)!)} r={3} fill={color}/>)}
+    {point && <g><line x1={chart.x(point)} x2={chart.x(point)} y1={top} y2={height - bottom} stroke={color} strokeDasharray="3 3"/>{read(point) != null && <circle cx={chart.x(point)} cy={chart.y(read(point)!)} r={4} fill={color}/>}<g transform={`translate(${Math.min(width - 210, Math.max(left, chart.x(point) - 95))},${top + 2})`}><rect width={190} height={metric === 'memoryPercent' ? 66 : 48} rx={5} className="performance-tooltip"/><text x={10} y={18}>已用时 {duration(point.elapsedMs)} · {read(point) == null ? '—' : `${read(point)!.toFixed(1)}${unit}`}</text><text x={10} y={35}>{new Date(point.at).toLocaleTimeString('zh-CN', { hour12: false })}</text>{metric === 'memoryPercent' && 'memoryPssMb' in point && typeof point.memoryPssMb === 'number' && <text x={10} y={53}>PSS {point.memoryPssMb.toFixed(1)} MB</text>}</g></g>}
+  </svg> : <div className="performance-chart-empty">{emptyText}</div>}</section>;
 }

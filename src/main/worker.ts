@@ -70,7 +70,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
               name: regressionStepName(step.node, step.input),
               index: index + 1,
               status: result?.status === 'success' ? 'passed' : result?.status === 'failed' ? 'failed' : 'skipped',
-              durationMs: result?.durationMs
+              durationMs: result?.durationMs, startedAt: result?.startedAt, endedAt: result?.endedAt
             };
           });
         });

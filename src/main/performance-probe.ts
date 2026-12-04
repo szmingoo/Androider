@@ -2,7 +2,8 @@ import { adbCommand } from './adb';
 import type { InstalledApplication, PerformancePoint } from '../shared/types';
 
 export interface ProcessCpu { pid: number; startTicks: number; ticks: number }
-export interface PerformanceReading { at: number; totalTicks: number; totalMemoryKb: number; pssKb: number; processes: ProcessCpu[]; incomplete?: boolean; processCount?: number }
+export interface PerformanceReading { at: number; totalTicks: number; totalMemoryKb: number; pssKb: number; rssKb?: number; ussKb?: number; memoryProcessIds?: number[]; processes: ProcessCpu[]; incomplete?: boolean; processCount?: number }
+type AppMemory = { pid: number; pssKb: number; rssKb?: number; ussKb?: number };
 
 export function validatePackageName(packageName: string) {
   if (typeof packageName !== 'string' || packageName.length > 255 || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(packageName)) throw new Error('应用包名无效。');
@@ -36,7 +37,7 @@ export function parseProcessCpu(output: string): ProcessCpu {
   return { pid, startTicks, ticks: user + system };
 }
 
-export function parseAppMemory(output: string): { pid: number; pssKb: number }[] {
+export function parseAppMemory(output: string): AppMemory[] {
   if (/No process found for:/i.test(output)) return [];
   const blocks = [...output.matchAll(/\*\* MEMINFO in pid (\d+) \[[^\]]+\] \*\*([\s\S]*?)(?=\*\* MEMINFO in pid |$)/g)];
   if (!blocks.length) throw new Error('无法读取应用内存数据，实例可能不支持此采集方式。');
@@ -44,19 +45,25 @@ export function parseAppMemory(output: string): { pid: number; pssKb: number }[]
     const value = match[2].match(/TOTAL PSS:\s*([\d,]+)/)?.[1] || match[2].match(/^\s*TOTAL\s+(\d+)/m)?.[1];
     const pssKb = Number(value?.replace(/,/g, ''));
     if (!Number.isFinite(pssKb) || pssKb < 0) throw new Error('无法解析应用 PSS 内存数据。');
-    return { pid: Number(match[1]), pssKb };
+    const rss = match[2].match(/TOTAL RSS:\s*([\d,]+)/)?.[1];
+    const privateParts = /Private\s+Private[\s\S]*?Dirty\s+Clean/.test(match[2]) ? match[2].match(/^\s*TOTAL\s+[\d,]+\s+([\d,]+)\s+([\d,]+)/m) : undefined;
+    return { pid: Number(match[1]), pssKb, ...(rss ? { rssKb: Number(rss.replace(/,/g, '')) } : {}),
+      ...(privateParts ? { ussKb: Number(privateParts[1].replace(/,/g, '')) + Number(privateParts[2].replace(/,/g, '')) } : {}) };
   });
 }
 
-export async function readPerformance(adbPath: string, deviceId: string, packageName: string, signal?: AbortSignal): Promise<PerformanceReading> {
-  validatePackageName(packageName);
+export function sumAppMemory(processes: AppMemory[]) {
+  const total = (key: 'rssKb' | 'ussKb') => processes.length && processes.every(process => process[key] !== undefined) ? processes.reduce((sum, process) => sum + process[key]!, 0) : undefined;
+  return { pssKb: processes.reduce((sum, process) => sum + process.pssKb, 0), rssKb: total('rssKb'), ussKb: total('ussKb') };
+}
+
+export async function readPerformance(adbPath: string, deviceId: string, packageName: string, signal?: AbortSignal, detailed = false): Promise<PerformanceReading> {
   const call = (args: string[]) => adbCommand(adbPath, ['-s', deviceId, 'shell', ...args], 10000, signal);
-  const [system, memory] = await Promise.all([
+  const [system, processes] = await Promise.all([
     call(['cat', '/proc/stat', '/proc/meminfo']),
-    call(['dumpsys', 'meminfo', '-s', packageName])
+    readAppMemory(adbPath, deviceId, packageName, signal, detailed)
   ]);
   const counters = parseSystemCounters(system);
-  const processes = parseAppMemory(memory);
   const stats = await Promise.all(processes.map(async process => {
     try { return parseProcessCpu(await call(['cat', `/proc/${process.pid}/stat`])); }
     catch (error: any) {
@@ -64,7 +71,15 @@ export async function readPerformance(adbPath: string, deviceId: string, package
       throw error;
     }
   }));
-  return { ...counters, at: Date.now(), pssKb: processes.reduce((sum, process) => sum + process.pssKb, 0), processes: stats.filter(Boolean) as ProcessCpu[], incomplete: stats.some(stat => !stat), processCount: processes.length };
+  const memory = sumAppMemory(processes);
+  return { ...counters, at: Date.now(), pssKb: memory.pssKb, ...(memory.rssKb === undefined ? {} : { rssKb: memory.rssKb }),
+    ...(memory.ussKb === undefined ? {} : { ussKb: memory.ussKb }), ...(detailed ? { memoryProcessIds: processes.map(process => process.pid).sort((a, b) => a - b) } : {}),
+    processes: stats.filter(Boolean) as ProcessCpu[], incomplete: stats.some(stat => !stat), processCount: processes.length };
+}
+
+export async function readAppMemory(adbPath: string, deviceId: string, packageName: string, signal?: AbortSignal, detailed = false) {
+  validatePackageName(packageName);
+  return parseAppMemory(await adbCommand(adbPath, ['-s', deviceId, 'shell', 'dumpsys', 'meminfo', ...(detailed ? [] : ['-s']), packageName], 10000, signal));
 }
 
 export function performancePoint(current: PerformanceReading, previous: PerformanceReading | undefined, startedAt: number): PerformancePoint {
@@ -76,5 +91,7 @@ export function performancePoint(current: PerformanceReading, previous: Performa
       cpuPercent = Math.min(100, Math.max(0, delta / (current.totalTicks - previous.totalTicks) * 100));
     }
   }
-  return { at: current.at, elapsedMs: Math.max(0, current.at - startedAt), cpuPercent, memoryPercent: current.pssKb / current.totalMemoryKb * 100, memoryPssMb: current.pssKb / 1024, processCount: current.processCount ?? current.processes.length };
+  return { at: current.at, elapsedMs: Math.max(0, current.at - startedAt), cpuPercent, memoryPercent: current.pssKb / current.totalMemoryKb * 100, memoryPssMb: current.pssKb / 1024,
+    ...(current.rssKb === undefined ? {} : { memoryRssMb: current.rssKb / 1024 }), ...(current.ussKb === undefined ? {} : { memoryUssMb: current.ussKb / 1024 }),
+    ...(current.memoryProcessIds ? { memoryProcessIds: current.memoryProcessIds } : {}), processCount: current.processCount ?? current.processes.length };
 }

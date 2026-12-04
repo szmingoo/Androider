@@ -85,7 +85,10 @@
 .figma-config{max-width:760px}
 .figma-verified-link{display:flex;align-items:center;gap:10px;margin:10px 0 0;padding:9px 12px;border:1px solid #d6c8e5;border-radius:6px;background:#faf7ff;color:#5e506c;font-size:12px;overflow-wrap:anywhere}
 .figma-verified-link code{flex:1;min-width:0;color:#6741b1;font-size:11px;overflow-wrap:anywhere}
-.unified-model{max-width:760px}
+.model-config-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start;max-width:1300px}
+.model-config-layout .unified-model{min-width:0}
+.model-config-layout .unified-model footer,.model-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+@media(max-width:1120px){.model-config-layout{grid-template-columns:minmax(0,760px)}}
 .unified-model fieldset{border:0;padding:0;margin:0;min-width:0}
 .visual-form fieldset{border:0;padding:0;margin:0;min-width:0}
 .visual-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr);gap:20px}
@@ -170,4 +173,9 @@
 .visual-table small{color:#9b8aab;font-size:11px}
 .visual-pixels p{font-size:12px;color:#584b68}
 .visual-pixels strong{color:#563c86}
+.device-model{font-size:11px;color:#81738f;margin-bottom:5px;overflow-wrap:anywhere}
+.loop-timing{margin:8px 0 15px;color:#62566f}.loop-timing summary{cursor:pointer}.loop-timing .visual-fields{margin-top:12px}
+.loop-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px;gap:clamp(8px,2vw,15px);overflow-wrap:anywhere}
+.performance-charts.loop-chart-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.loop-metrics strong{font-size:17px}.loop-metrics small{display:block;margin:4px 0}.loop-evidence img{max-width:100%;max-height:480px}.loop-evidence pre{margin-top:16px}
 

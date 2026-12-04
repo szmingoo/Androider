@@ -1,12 +1,16 @@
-import type { WorkspaceModel } from './model-config';
+import type { LmStudioStartResult, ModelKind, WorkspaceModel } from './model-config';
 import type { RegressionApi } from './regression';
 import type { ApkDiffApi } from './apk-diff';
+import type { StabilityLoopEvidence, StabilityLoopInput, StabilityLoopRecord } from './stability-loop';
 
 export interface TestCase { id: number; name: string; steps: string; expected: string }
 export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
 export interface ModelList { ids: string[]; source: 'lm-studio' | 'compatible' }
-export interface Settings { model: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
+export interface Settings { model: WorkspaceModel; textModel?: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
 export interface Device { id: string; state: string; label: string; aliases?: string[] }
+export interface MumuInstanceInfo {
+  index: string; name: string; androidVersion?: string; addresses: string[]; state: 'stopped' | 'starting' | 'running';
+}
 export type DeviceLogBuffer = 'recent' | 'crash';
 export interface DeviceLogSnapshot { deviceId: string; buffer: DeviceLogBuffer; text: string; capturedAt: string; truncated: boolean }
 export interface InstalledApplication { packageName: string }
@@ -30,11 +34,19 @@ export interface VisualPixelRegion extends VisualRegion {
   id: string; name: string; kind: 'component' | 'grid';
   compared: number; different: number; ignored: number; diffPercent: number | null; ssim: number | null;
 }
+export interface VisualAlignment {
+  mode: 'screen' | 'app-window' | 'unavailable';
+  designArea: VisualRegion;
+  screenshotArea: VisualRegion;
+  designCoverage: number;
+  screenshotCoverage: number;
+}
 export interface VisualPixelInfo {
   width: number; height: number; designSize: string; screenshotSize: string;
   colorThreshold: number; version: string; changedPixels: number; comparedPixels: number;
   diffPercent: number | null; ssim: number | null; ssimSamples: number;
   regions: VisualPixelRegion[]; warnings: string[];
+  alignment?: VisualAlignment;
 }
 export interface VisualAnalysisResult {
   comparable: boolean; summary: string; issues: VisualIssue[]; warnings: string[];
@@ -50,6 +62,8 @@ export interface VisualComparison {
   runId?: string; caseStatus?: CaseResult['status']; caseError?: string;
   differencePercent?: number; designSize?: string; screenshotSize?: string; error?: string;
   result?: VisualAnalysisResult; reportReady?: boolean;
+  modelStatus?: 'pending' | 'completed' | 'failed' | 'skipped';
+  modelError?: string;
 }
 export type VisualImage = 'design' | 'screenshot' | 'difference' | 'heatmap';
 export interface SecurityConfig { baseUrl: string; apiKey: string }
@@ -69,8 +83,8 @@ export interface SecurityScan {
 }
 export interface SecurityScanDetail extends SecurityScan { findings: SecurityFinding[]; logs: string[] }
 export interface SecurityState { config: SecurityConfig; credentialWarning?: string; selectedApk?: SecurityApk; activeId?: string; scans: SecurityScan[] }
-export interface PerformancePoint { at: number; elapsedMs: number; cpuPercent: number | null; memoryPercent: number; memoryPssMb: number; processCount: number }
-export interface PerformanceSummary { id: string; deviceId: string; deviceLabel: string; packageName: string; startedAt: string; stoppedAt?: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; intervalMs: number; sampleCount: number; lastSample?: PerformancePoint; peakCpuPercent: number | null; peakMemoryPercent: number | null; peakMemoryPssMb: number | null; error?: string }
+export interface PerformancePoint { at: number; elapsedMs: number; cpuPercent: number | null; memoryPercent: number; memoryPssMb: number; memoryRssMb?: number; memoryUssMb?: number; memoryProcessIds?: number[]; processCount: number }
+export interface PerformanceSummary { id: string; deviceId: string; deviceLabel: string; packageName: string; startedAt: string; stoppedAt?: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; intervalMs: number; sampleCount: number; sampleFailures?: number; lastSample?: PerformancePoint; peakCpuPercent: number | null; peakMemoryPercent: number | null; peakMemoryPssMb: number | null; error?: string }
 export interface PerformanceSession extends PerformanceSummary { samples: PerformancePoint[] }
 export interface PerformanceState { activeId?: string; sessions: PerformanceSummary[] }
 export interface PerformanceUpdate { session: PerformanceSummary; sample?: PerformancePoint }
@@ -82,7 +96,7 @@ export interface FigmaCoverageProgress {
 export interface StabilitySummary {
   id: string; deviceId: string; deviceLabel: string; packageName: string; options: StabilityOptions;
   status: 'starting' | 'running' | 'stopping' | 'completed' | 'stopped' | 'failed' | 'interrupted';
-  purpose?: 'security';
+  purpose?: 'security' | 'loop';
   startedAt: string; runningAt?: string; finishedAt?: string; engineVersion: string;
   steps: number; crashCount: number; anrCount: number; ruleExecutions: number; ruleFailures: number; ruleErrors: number;
   observedScreens?: number; eventsWithoutNewScreen?: number; inAppGuardCount?: number; endReason?: 'coverage' | 'figma' | 'time' | 'events' | 'manual';
@@ -121,11 +135,14 @@ export interface Api extends RegressionApi, ApkDiffApi {
   importCases(): Promise<TestCase[] | null>;
   exportCases(cases: TestCase[], format: 'json' | 'md'): Promise<string | null>;
   saveSettings(settings: Settings): Promise<Settings>;
-  testModel(config: WorkspaceModel): Promise<string>;
-  listModels(config: WorkspaceModel): Promise<ModelList>;
+  testModel(config: WorkspaceModel, kind?: ModelKind): Promise<string>;
+  listModels(config: WorkspaceModel, kind?: ModelKind): Promise<ModelList>;
+  startLmStudioModel(config: WorkspaceModel, kind: ModelKind): Promise<LmStudioStartResult>;
   savePrompt(prompt: string): Promise<string>;
   openPrompt(): Promise<void>;
   devices(): Promise<Device[]>;
+  mumuInstances(): Promise<MumuInstanceInfo[]>;
+  setMumuPower(index: string, poweredOn: boolean): Promise<void>;
   connect(address: string): Promise<Device[]>;
   screenshot(deviceId: string): Promise<string>;
   deviceLogs(deviceId: string, buffer: DeviceLogBuffer): Promise<DeviceLogSnapshot>;
@@ -152,6 +169,12 @@ export interface Api extends RegressionApi, ApkDiffApi {
   performanceRead(id: string): Promise<PerformanceSession>;
   performanceStart(deviceId: string, packageName: string): Promise<PerformanceSession>;
   performanceStop(id: string): Promise<PerformanceSession>;
+  stabilityLoopList(): Promise<StabilityLoopRecord[]>;
+  stabilityLoopStart(input: StabilityLoopInput): Promise<StabilityLoopRecord>;
+  stabilityLoopStop(id: string): Promise<void>;
+  stabilityLoopPerformance(id: string): Promise<PerformanceSession | undefined>;
+  stabilityLoopEvidence(id: string, round: number): Promise<StabilityLoopEvidence>;
+  stabilityLoopReport(id: string): Promise<void>;
   onPerformance(callback: (update: PerformanceUpdate) => void): () => void;
   stabilityState(): Promise<StabilityState>;
   stabilityRead(id: string): Promise<StabilitySession>;

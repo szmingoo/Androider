@@ -1,3 +1,9 @@
+import type { StabilityOptions } from './types';
+
+export function validExplorationLogin(login: StabilityOptions['login']): login is NonNullable<StabilityOptions['login']> {
+  return !!login && typeof login.username === 'string' && login.username.trim().length > 0 && typeof login.password === 'string' && login.password.length > 0;
+}
+
 export const explorationStillEvents = 100;
 export const explorationCrudLabels = { create: '新建', save: '保存', edit: '编辑', delete: '删除' } as const;
 export type ExplorationCrudStep = keyof typeof explorationCrudLabels;

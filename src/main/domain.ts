@@ -47,7 +47,9 @@ export function validateSettings(input: Settings): Settings {
   if (!Number.isFinite(input.caseTimeout) || input.caseTimeout < 30 || input.caseTimeout > 3600) throw new Error('单条用例超时须为 30–3600 秒。');
   if (input.packageName && !/^[a-zA-Z][\w]*(\.[\w]+)+$/.test(input.packageName)) throw new Error('应用包名格式不正确，例如 com.example.app；也可以留空。');
   if (!Number.isInteger(input.maxConcurrency) || input.maxConcurrency < 1 || input.maxConcurrency > 16) throw new Error('最大并发实例数须为 1–16。');
-  return { model: validateModelConfig(input.model), caseTimeout: input.caseTimeout, continueOnFailure: Boolean(input.continueOnFailure), packageName: input.packageName.trim(), maxConcurrency: input.maxConcurrency };
+  const textModel = input.textModel === undefined ? undefined : validateModelConfig(input.textModel);
+  return { model: validateModelConfig(input.model), ...(textModel?.model ? { textModel } : {}),
+    caseTimeout: input.caseTimeout, continueOnFailure: Boolean(input.continueOnFailure), packageName: input.packageName.trim(), maxConcurrency: input.maxConcurrency };
 }
 export function parseGeneratedCases(content: string): TestCase[] {
   const clean = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');

@@ -384,7 +384,19 @@ def main():
     from kea2.fastbotManager import FastbotManager
     from kea2.adbUtils import ADBDevice
     from kea2.keaUtils import KeaTestRunner
+    from kea2.result import KeaJsonResult
     import shlex
+
+    def report_rule_issue(method, issue):
+        def report(result, test, error):
+            emit(issue=issue)
+            return method(result, test, error)
+        return report
+
+    if config.get("captureIssues"):
+        KeaJsonResult.addFailure = report_rule_issue(KeaJsonResult.addFailure, "rule-failure")
+        KeaJsonResult.addError = report_rule_issue(KeaJsonResult.addError, "rule-error")
+
     exploration_limit = config.get("explorationStillEvents")
     figma = config.get("figmaCoverage")
     coverage = ExplorationCoverage(config["packageName"], exploration_limit, config if figma else None) if exploration_limit else None
@@ -396,7 +408,7 @@ def main():
         crud = CrudExplorer(config["packageName"], config["id"], lambda step: emit(crudStep=step),
                             lambda **detail: emit(crudAbandon=detail))
     login_guide = None
-    login_config = config.get("login")
+    login_config = json.loads(sys.stdin.readline()) if config.get("autoLogin") else config.get("login")
     if isinstance(login_config, dict) and login_config.get("username") and login_config.get("password"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from kea2_login import LoginGuide, LoginScreen
@@ -446,25 +458,6 @@ def main():
         def step_with_coverage(self, info):
             nonlocal last_hierarchy
             hierarchy = None
-            # A credential form may appear after startup (e.g. the app logs out
-            # mid-run), so keep watching even after a "skipped"/"submitted" result.
-            rearmable = login_guide is not None and login_guide.done and login_guide.status in ("skipped", "submitted")
-            if login_guide is not None and (not login_guide.done or rearmable):
-                screen_dump = original_dump(self)
-                if rearmable:
-                    login_guide.rearm(screen_dump)
-                if not login_guide.done:
-                    try:
-                        if login_guide.advance(screen_dump, U2Driver.getScriptDriver()):
-                            hierarchy = original_dump(self)
-                    except Exception as exc:
-                        login_guide.finish("error", str(exc)[:200])
-                    last_hierarchy = hierarchy or screen_dump
-                    if hierarchy is not None:
-                        return hierarchy
-                if LoginScreen(screen_dump, config["packageName"]).is_login_page():
-                    # Never hand a credential form to Fastbot for random events.
-                    return screen_dump
             if crud is not None and crud.phase != "done":
                 if last_hierarchy is None:
                     last_hierarchy = original_dump(self)
@@ -533,10 +526,21 @@ def main():
 
     ADBDevice.stream_shell = property(tracked_stream)
     original_init = FastbotManager.init
+    pending_setups = []
+    original_setup = KeaTestRunner.setUpClass
+
+    if login_guide is not None:
+        # Kea2 calls class setup before initializing the manager. Run the
+        # user's setup hooks once the manager is ready and login has passed.
+        def defer_setup(runner, case):
+            pending_setups.append((runner, case))
+
+        KeaTestRunner.setUpClass = defer_setup
 
     def run_startup_login(manager):
         if login_guide is None:
             return
+        emit(phase="login")
         driver_error = False
         try:
             device = U2Driver.getScriptDriver()
@@ -568,10 +572,10 @@ def main():
                     if login_guide.phase == "wait":
                         if screen.is_login_page():
                             login_guide.bootstrap(hierarchy, device)
-                        elif screen.app_visible:
-                            # Brief grace period for a splash screen that may
-                            # still navigate to a login form.
+                        elif screen.nodes:
                             login_guide.note_ready()
+                        else:
+                            login_guide.ready_ticks = 0
                     elif not login_guide.done:
                         # Keep advancing even while the app is briefly absent
                         # from the hierarchy, so submit/verify can resolve
@@ -584,11 +588,24 @@ def main():
                     break
                 time.sleep(0.5)
             if not login_guide.done:
-                reason = "被测应用未在前台，可能启动失败或崩溃" if not app_visible else "启动阶段未完成登录"
+                reason = "被测应用未在前台，可能启动失败或崩溃" if not app_visible else login_guide.timeout_reason()
                 login_guide.finish("failed", reason)
         if driver_error or login_guide.status in ("error", "failed") or (login_guide.login_page_seen and login_guide.status != "submitted"):
             # Login is a hard prerequisite: never send random events to a login form.
             raise SystemExit(3)
+
+    if login_guide is not None:
+        step_after_login = FastbotManager.stepMonkey
+
+        def step_requiring_login(manager, info):
+            if stop_file.exists():
+                raise KeyboardInterrupt
+            if login_guide.rearm(guarded_dump(manager)):
+                run_startup_login(manager)
+                emit(phase="running", version=version)
+            return step_after_login(manager, info)
+
+        FastbotManager.stepMonkey = step_requiring_login
 
     def initialized(self, *args, **kwargs):
         if not config["minutes"]:
@@ -601,6 +618,9 @@ def main():
         if guard is not None:
             guard.ensure_primary_display()
         run_startup_login(self)
+        for runner, case in pending_setups:
+            original_setup(runner, case)
+        pending_setups.clear()
         emit(phase="running", version=version)
         if figma and coverage:
             try:

@@ -9,7 +9,7 @@ import sharp from 'sharp';
 const directory = path.join(process.cwd(), '.test-data', `models-${Date.now()}`); fs.mkdirSync(directory, { recursive: true });
 const bundle = path.join(directory, 'models.mjs');
 await build({ entryPoints: ['src/main/models.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm', packages: 'external' });
-const { generateCases, listModels, testModelConnection } = await import(pathToFileURL(bundle).href);
+const { generateCases, listModels, startLmStudioModel, testModelConnection } = await import(pathToFileURL(bundle).href);
 const valid = { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ cases: [{ id: 1, name: '页面展示', steps: '打开页面', expected: '页面可见' }] }) } }] };
 async function withServer(handler, run) {
   const server = http.createServer(async (request, response) => { let text = ''; for await (const chunk of request) text += chunk; handler(text ? JSON.parse(text) : undefined, request, response); });
@@ -31,7 +31,39 @@ test('LM Studio lists every loaded chat instance, including text-only models', a
     assert.deepEqual(await listModels({ ...config, provider: 'local', apiKey: 'local-token' }), {
       ids: ['text-instance', 'vision-instance'], source: 'lm-studio'
     });
+    assert.deepEqual(await listModels({ ...config, provider: 'local', apiKey: 'local-token' }, 'text'), { ids: ['text-instance'], source: 'lm-studio' });
+    assert.deepEqual(await listModels({ ...config, provider: 'local', apiKey: 'local-token' }, 'vision'), { ids: ['vision-instance'], source: 'lm-studio' });
   });
+});
+
+test('LM Studio loads a downloaded model of the selected kind and reuses the returned instance', async () => {
+  let loads = 0;
+  await withServer((body, request, response) => {
+    if (request.url === '/api/v1/models/load') {
+      assert.equal(body.model, 'local-text');
+      assert.equal(request.headers.authorization, 'Bearer fixture');
+      loads++;
+      return response.end(JSON.stringify({ status: 'loaded', instance_id: 'text-loaded' }));
+    }
+    assert.equal(request.url, '/api/v1/models');
+    response.end(JSON.stringify({ models: [
+      { key: 'local-text', type: 'llm', capabilities: { vision: false }, loaded_instances: loads ? [{ id: 'text-loaded' }] : [] },
+      { key: 'local-vision', type: 'llm', capabilities: { vision: true }, loaded_instances: [] }
+    ] }));
+  }, async config => {
+    const local = { ...config, provider: 'local', apiKey: 'fixture' };
+    assert.deepEqual(await startLmStudioModel({ ...local, model: 'local-vision' }, 'text'), { models: ['local-text'] });
+    assert.deepEqual(await startLmStudioModel({ ...local, model: '' }, 'text'), { models: ['local-text'], instanceId: 'text-loaded' });
+    assert.deepEqual(await startLmStudioModel({ ...local, model: 'local-text' }, 'text'), { models: ['local-text'], instanceId: 'text-loaded' });
+    assert.equal(loads, 1);
+  });
+});
+
+test('text model validation sends a plain text request without image content', async () => {
+  await withServer((body, _request, response) => {
+    assert.equal(typeof body.messages[0].content, 'string');
+    response.end(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }));
+  }, async config => assert.match(await testModelConnection(config, 'text'), /已返回文本/));
 });
 
 test('local OpenAI-compatible services can still list model IDs without an LM Studio catalog', async () => {

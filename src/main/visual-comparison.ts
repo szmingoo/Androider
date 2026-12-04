@@ -4,45 +4,14 @@ import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import type { Device, Run, TestCase, VisualComparison as Record, VisualImage, VisualAnalysisResult } from '../shared/types';
 import type { ModelConfig } from '../shared/types';
+import { legacyPixelWarning } from '../shared/visual-comparison';
 import { redact } from './domain';
 import { atomicWrite } from './atomic-write';
-import { captureViewTree, comparePixels, compareViews, compareWithModel, fetchDesignInfo, mergeReport, type DesignInfo } from './visual-analysis';
+import { captureViewTree, comparePixels, compareViews, compareWithModel, mergeReport, type DesignInfo, type ViewInfo } from './visual-analysis';
 import { renderVisualReport } from './visual-report';
 
 const activeStatuses = new Set<Record['status']>(['design', 'running', 'comparing']);
 const imageNames: VisualImage[] = ['design', 'screenshot', 'difference', 'heatmap'];
-const white = { r: 255, g: 255, b: 255 };
-
-export async function imageDifference(design: Buffer, screenshot: Buffer) {
-  const [reference, actual] = await Promise.all([sharp(design).metadata(), sharp(screenshot).metadata()]);
-  if (reference.format !== 'png' || actual.format !== 'png' || !reference.width || !reference.height || !actual.width || !actual.height) {
-    throw new Error('画板或设备截图不是有效 PNG。');
-  }
-  const scale = Math.min(1, 1280 / Math.max(actual.width, actual.height));
-  const width = Math.max(1, Math.round(actual.width * scale));
-  const height = Math.max(1, Math.round(actual.height * scale));
-  const normalize = (image: Buffer) => sharp(image).flatten({ background: white }).toColourspace('srgb')
-    .resize(width, height, { fit: 'contain', background: white }).removeAlpha().raw().toBuffer();
-  const [left, right] = await Promise.all([normalize(design), normalize(screenshot)]);
-  const diff = Buffer.alloc(width * height * 3);
-  let changed = 0;
-  for (let i = 0; i < diff.length; i += 3) {
-    const delta = Math.max(Math.abs(left[i] - right[i]), Math.abs(left[i + 1] - right[i + 1]), Math.abs(left[i + 2] - right[i + 2]));
-    if (delta > 24) {
-      changed++;
-      diff[i] = 224; diff[i + 1] = 54; diff[i + 2] = 112;
-    } else {
-      const grey = Math.round(190 + (right[i] + right[i + 1] + right[i + 2]) / 12);
-      diff[i] = grey; diff[i + 1] = grey; diff[i + 2] = grey;
-    }
-  }
-  return {
-    image: await sharp(diff, { raw: { width, height, channels: 3 } }).png().toBuffer(),
-    differencePercent: changed * 100 / (width * height),
-    designSize: `${reference.width} × ${reference.height}`,
-    screenshotSize: `${actual.width} × ${actual.height}`
-  };
-}
 
 type CaseExecution = { run: Run; done: Promise<void>; stop: () => Promise<void> };
 type Active = { record: Record; abort: AbortController; stopCase?: () => Promise<void>; done?: Promise<void> };
@@ -71,6 +40,7 @@ export class VisualComparisons {
         if (record.id !== entry.name) continue;
         if (activeStatuses.has(record.status)) {
           record.status = 'stopped';
+          if (record.modelStatus === 'pending') record.modelStatus = 'skipped';
           record.finishedAt = new Date().toISOString();
           record.error = '上次对比因工作台退出而中断。';
           this.save(record);
@@ -124,39 +94,56 @@ export class VisualComparisons {
       record.status = 'comparing';
       const screenshot = await fs.promises.readFile(this.screenshotFile(result.screenshot));
       await fs.promises.writeFile(path.join(directory, 'screenshot.png'), screenshot);
-      const [legacy, view] = await Promise.all([
-        imageDifference(design, screenshot),
-        captureViewTree(this.dependencies.adbPath, record.deviceId).catch(() => ({ nodes: [] }))
-      ]);
-      await fs.promises.writeFile(path.join(directory, 'difference.png'), legacy.image);
-      record.differencePercent = legacy.differencePercent;
-      record.designSize = legacy.designSize;
-      record.screenshotSize = legacy.screenshotSize;
+      const screenSize = await sharp(screenshot).metadata();
+      if (!screenSize.width || !screenSize.height) throw new Error('无法读取设备截图的尺寸。');
+      const casePassed = result.status === 'passed';
+      const view: ViewInfo = casePassed ? await captureViewTree(this.dependencies.adbPath, record.deviceId, {
+        screenSize: { width: screenSize.width, height: screenSize.height }, packageName: record.packageName || ''
+      }).catch(() => ({ nodes: [] })) : { nodes: [] };
+      const ineligibleReason = !casePassed ? '用例未成功结束，截图可能停留在其他页面，已跳过像素评分和模型分析。'
+        : view.appPackage && view.appPackage !== record.packageName ? 'Android 当前前台窗口不属于所选应用，已跳过像素评分和模型分析。' : undefined;
       abort.signal.throwIfAborted();
-      const pixel = await comparePixels(design, screenshot, designInfo);
-      await fs.promises.writeFile(path.join(directory, 'heatmap.png'), pixel.image);
-      const viewComparison = compareViews(designInfo, view);
-      const model = this.dependencies.model();
-      const modelName = this.dependencies.modelName();
-      const visual = await compareWithModel(design, screenshot, designInfo, view, viewComparison.measurements, model, modelName, abort.signal);
+      const { image, ...pixel } = await comparePixels(design, screenshot, designInfo, { appBounds: view.appBounds, ineligibleReason });
+      if (image) await fs.promises.writeFile(path.join(directory, 'heatmap.png'), image);
+      record.differencePercent = pixel.diffPercent ?? undefined;
+      record.designSize = pixel.designSize;
+      record.screenshotSize = pixel.screenshotSize;
+      const viewComparison = ineligibleReason ? { measurements: [], issues: [], warnings: [] } : compareViews(designInfo, view, pixel.alignment);
+      const summarize = (visual?: Awaited<ReturnType<typeof compareWithModel>>, modelName?: string): VisualAnalysisResult => {
+        const analysis = mergeReport(visual, viewComparison, viewComparison.measurements, pixel, modelName);
+        if (designInfo.truncated) analysis.warnings.push('设计节点超过 600 个，本次仅分析前 600 个节点。');
+        return { ...analysis, designName: designInfo.name, designSize: pixel.designSize, screenshotSize: pixel.screenshotSize };
+      };
+      record.result = summarize();
+      record.modelStatus = ineligibleReason ? 'skipped' : 'pending';
+      this.save(record);
       abort.signal.throwIfAborted();
-      const analysis: VisualAnalysisResult = mergeReport(visual, viewComparison, viewComparison.measurements, pixel, model, modelName);
-      analysis.designName = designInfo.name;
-      analysis.designSize = designInfo.width + ' × ' + designInfo.height;
-      analysis.screenshotSize = pixel.screenshotSize;
-      if (designInfo.truncated) analysis.warnings.push('设计节点超过 600 个，本次仅分析前 600 个节点。');
-      const { image: _image, ...pixelForReport } = pixel;
-      analysis.pixel = pixelForReport;
-      record.result = analysis;
-      const report = renderVisualReport({ report: analysis, record, designPng: design, screenshotPng: screenshot, diffPng: legacy.image, heatmapPng: pixel.image });
-      fs.writeFileSync(path.join(directory, 'report.html'), report, 'utf8');
-      record.reportReady = true;
+      if (!ineligibleReason) {
+        let model: ModelConfig | undefined;
+        try {
+          model = this.dependencies.model();
+          const modelName = this.dependencies.modelName();
+          const visual = await compareWithModel(design, screenshot, designInfo, view, viewComparison.measurements, model, modelName, abort.signal);
+          abort.signal.throwIfAborted();
+          record.result = summarize(visual, modelName);
+          record.modelStatus = 'completed';
+        } catch (cause) {
+          abort.signal.throwIfAborted();
+          record.modelStatus = 'failed';
+          record.modelError = redact(cause instanceof Error ? cause.message : String(cause), [...(provider.secrets || []), model?.apiKey || '']);
+        }
+      }
       record.status = 'completed';
     } catch (cause) {
       record.status = abort.signal.aborted ? 'stopped' : 'failed';
+      if (record.modelStatus === 'pending') record.modelStatus = 'skipped';
       if (!abort.signal.aborted) record.error = redact(cause instanceof Error ? cause.message : String(cause), provider.secrets || []);
     } finally {
       record.finishedAt = new Date().toISOString();
+      if (record.result) {
+        try { await this.reportFile(record.id); record.reportReady = true; }
+        catch { record.error ||= '报告文件写入失败，可从历史记录重新下载。'; }
+      }
       try { this.save(record); }
       catch { record.error ||= '对比结果的记录写入失败。'; }
       this.active = undefined;
@@ -172,17 +159,37 @@ export class VisualComparisons {
   }
 
   async image(id: string, name: VisualImage) {
-    if (!this.records.has(id) || !imageNames.includes(name)) throw new Error('找不到指定的对比图片。');
+    const record = this.records.get(id);
+    if (!record || !imageNames.includes(name)) throw new Error('找不到指定的对比图片。');
+    if ((name === 'difference' || name === 'heatmap') && legacyPixelWarning(record)) return null;
     const file = path.join(this.directory, id, name + '.png');
     if (!fs.existsSync(file)) return null;
     const preview = await sharp(file).resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
     return 'data:image/png;base64,' + preview.toString('base64');
   }
 
-  reportFile(id: string) {
-    if (!this.records.has(id)) throw new Error('找不到指定的对比记录。');
-    const file = path.join(this.directory, id, 'report.html');
-    if (!fs.existsSync(file)) throw new Error('该对比报告尚未生成，请确认对比已成功完成。');
+  async reportFile(id: string) {
+    const record = this.records.get(id);
+    if (!record) throw new Error('找不到指定的对比记录。');
+    if (activeStatuses.has(record.status)) throw new Error('请等待对比结束后再下载报告。');
+    const directory = path.join(this.directory, id);
+    const originalsOnly = Boolean(legacyPixelWarning(record));
+    const originalReport = path.join(directory, record.status === 'failed' ? 'failed-report.html' : 'report.html');
+    const file = originalsOnly ? path.join(directory, 'report-originals.html') : originalReport;
+    if (fs.existsSync(file)) return file;
+    if (!record.result && record.status !== 'failed' && !fs.existsSync(originalReport)) throw new Error('该对比记录暂无可下载的结果。');
+
+    const readImage = async (name: VisualImage) => {
+      try { return await fs.promises.readFile(path.join(directory, name + '.png')); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    };
+    const [designPng, screenshotPng, diffPng, heatmapPng] = await Promise.all([
+      readImage('design'), readImage('screenshot'),
+      originalsOnly ? undefined : readImage('difference'), originalsOnly ? undefined : readImage('heatmap')
+    ]);
+    atomicWrite(file, renderVisualReport({ record, report: record.result, designPng, screenshotPng, diffPng, heatmapPng }));
     return file;
   }
 }
