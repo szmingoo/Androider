@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWrite } from './atomic-write';
 import { redact } from './domain';
-import { assertDocker, codeScanTimeout, dockerModel, findScannerImage, localDocker, OcrConfiguration, removeScannerContainer, runScannerContainer, ScannerImages, testScannerModel } from './code-scan-docker';
+import { assertDocker, assertService, codeScanTimeout, dockerModel, findScannerImage, localDocker, OcrConfiguration, removeScannerContainer, runScannerContainer, runServiceScan, ScannerImages, serviceHealthy, testScannerModel } from './code-scan-docker';
 import { GitLabConfiguration, normalizeCodeScanInput, resolveGitLabTarget } from './gitlab';
 import { activeCodeScan, codeScanLabels, type CodeScanInput, type CodeScanKind, type CodeScanReport, type CodeScanRow, type OcrSettings } from '../shared/code-scan';
 import type { WorkspaceModel } from '../shared/model-config';
@@ -65,14 +65,26 @@ export class CodeScans {
       catch (error) { ocrError = (error as Error).message; }
     }
     const local = assertDocker(localDocker).then(() => true, () => false);
-    const ocr = (config.location === 'local' ? local : assertDocker(config).then(() => true, () => false))
-      .then(ready => ready ? findScannerImage('review', config) : undefined);
-    const [docker, ocrImage, staticScanner] = await Promise.all([local, ocr, local.then(ready => ready ? findScannerImage('security', localDocker) : undefined)]);
-    return { docker, ocr: Boolean(ocrImage), staticScanner: Boolean(staticScanner), ocrImage, ocrError, ocrModelUrl,
+    const service = config.location === 'service';
+    const engineReady = service ? serviceHealthy(config)
+      : (config.location === 'local' ? local : assertDocker(config).then(() => true, () => false));
+    const ocr = service ? engineReady
+      : engineReady.then(ready => ready ? findScannerImage('review', config) : undefined);
+    const staticScanner = service ? engineReady
+      : local.then(ready => ready ? findScannerImage('security', localDocker) : undefined);
+    const [docker, ocrReady, staticReady] = await Promise.all([local, ocr, staticScanner]);
+    return { docker, ocr: Boolean(ocrReady), staticScanner: Boolean(staticReady), ocrImage: service ? 'HTTP 服务' : ocrReady,
+      ocrError, ocrModelUrl, service,
       model: textModel?.model || '', deploying: this.images.deploying, gitlab: this.gitlab.state().hasToken };
   }
 
   async testOcr(config: OcrSettings) {
+    if (config.location === 'service') {
+      await assertService(config);
+      const textModel = this.textModel();
+      if (!textModel?.model) return '扫描服务已连接。请先在模型配置中保存文本模型，检查任务会使用它。';
+      return `扫描服务 ${config.serviceUrl} 已连接，文本模型 ${textModel.model} 已配置。`;
+    }
     await assertDocker(config);
     const image = await findScannerImage('review', config);
     if (!image) throw new Error('找不到兼容的 OCR 镜像。');
@@ -86,6 +98,11 @@ export class CodeScans {
     if (config.location !== 'local') throw new Error('部署 OCR 时请选择本地。');
     const image = await this.images.deploy(config);
     return this.ocr.save({ ...config, image });
+  }
+
+  /** 本机一键部署 all-in-one 扫描服务，自动切换到 HTTP 服务模式并保存地址与令牌。 */
+  async deployService() {
+    return this.ocr.save(await this.images.deployService());
   }
 
   list(kind: CodeScanKind) {
@@ -109,7 +126,9 @@ export class CodeScans {
       throw new Error('已有同类目标正在扫描，请等待完成。');
     }
     const credentials = this.gitlab.current();
-    const runner = input.kind === 'review' ? this.ocr.state() : localDocker;
+    const ocrConfig = this.ocr.state();
+    // HTTP 服务模式下三种检查共用同一个服务；其余情况只有代码审查走 OCR 配置，静态扫描用本机 Docker。
+    const runner = input.kind === 'review' || ocrConfig.location === 'service' ? ocrConfig : localDocker;
     const model = dockerModel(this.textModel(), runner);
     const start = { status: 'pulling', startedAt: now(), runner, model: model.name } as const;
     const row = previous.status === 'draft' ? this.update(id, start) : this.persist({
@@ -134,7 +153,8 @@ export class CodeScans {
       const target = await resolveGitLabTarget(input, credentials, signal);
       signal.throwIfAborted();
       this.update(id, { targetUrl: target.url, title: redact(target.title, secrets), headSha: target.headSha, baseSha: target.baseSha });
-      const image = await this.images.ensure(input.kind, runner);
+      const service = runner.location === 'service';
+      const image = service ? 'http-service' : await this.images.ensure(input.kind, runner);
       signal.throwIfAborted();
       const env = {
         REVIEW_CLONE_URL: target.cloneUrl, REVIEW_BASE_SHA: target.baseSha, REVIEW_HEAD_SHA: target.headSha,
@@ -143,9 +163,10 @@ export class CodeScans {
         REVIEW_TIMEOUT: String(codeScanTimeout), REVIEW_WATCH_WORKER: '1',
         ...(input.kind !== 'review' ? { SCAN_KIND: input.kind, SCAN_BRANCH: input.branch } : {})
       };
-      const output = await runScannerContainer(id, runner, image, env, signal, () => {
-        if (!signal.aborted) this.update(id, { status: 'scanning' });
-      });
+      const onScan = () => { if (!signal.aborted) this.update(id, { status: 'scanning' }); };
+      const output = service
+        ? await runServiceScan(id, runner, input.kind, env, signal, onScan)
+        : await runScannerContainer(id, runner, image, env, signal, onScan);
       if (output.result) report = normalizeReport(input.kind, output.result, secrets);
       if (output.error) error = redact(output.error, secrets).slice(0, 600);
       if (!report && !error) error = '扫描容器未生成可用报告。';
@@ -160,7 +181,7 @@ export class CodeScans {
 
   private async clean(row: StoredScan, stopped = false) {
     let cleanupError: string | undefined;
-    if (row.runner) {
+    if (row.runner && row.runner.location !== 'service') {
       try { await removeScannerContainer(row.id, row.runner); }
       catch { cleanupError = '无法确认临时容器和代码卷已删除。请确认对应的 Docker 在线后重试清理。'; }
     }

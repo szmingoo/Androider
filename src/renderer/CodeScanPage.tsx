@@ -62,8 +62,8 @@ export function CodeScanPage({ kind, configureGitLab, configureOcr, configureMod
   const issue = environment && (!environment.gitlab ? '先保存 GitLab 实例和访问令牌。'
     : !environment.model ? '先保存文本模型配置。'
     : review && environment.ocrError ? environment.ocrError
-    : review && !environment.ocr ? '没有可用的 OCR 镜像，请检查 OCR 配置。'
-    : !review && !environment.docker ? '请启动本机 Docker Desktop。' : '');
+    : review && !environment.ocr ? '没有可用的扫描服务或 OCR 镜像，请检查扫描服务配置。'
+    : !review && !environment.service && !environment.docker ? '请启动本机 Docker Desktop，或改用 HTTP 服务模式。' : '');
   const canStart = Boolean(environment && !issue);
   const pages = Math.max(1, Math.ceil(items.length / pageSize));
   const section = items.slice((page - 1) * pageSize, page * pageSize);
@@ -79,7 +79,7 @@ export function CodeScanPage({ kind, configureGitLab, configureOcr, configureMod
       {!environment?.model && <button className="text-link" onClick={configureModel}>模型配置</button>}
       <button className="text-link" onClick={refresh}>重新检查</button>
     </div>}
-    {environment && !review && environment.docker && !environment.staticScanner && <p className="code-scan-status">首次检查会在本机 Docker 准备扫描镜像。</p>}
+    {environment && !review && !environment.service && environment.docker && !environment.staticScanner && <p className="code-scan-status">首次检查会在本机 Docker 准备扫描镜像。</p>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     <section className={`case-panel code-scan-list ${review ? 'is-review' : 'is-scan'}`}>
       <div className="table-wrap"><table className="case-table"><thead><tr><th className="code-scan-target-col">{review ? '审查目标' : 'GitLab 仓库'}</th>

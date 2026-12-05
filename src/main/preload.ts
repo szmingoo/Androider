@@ -14,6 +14,7 @@ const api: Api = {
   ocrPickSshKey: () => ipcRenderer.invoke('ocr:pick-ssh-key'),
   codeScanEnvironment: () => ipcRenderer.invoke('code-scan:environment'),
   codeScanDeploy: config => ipcRenderer.invoke('ocr:deploy', config),
+  codeScanDeployService: () => ipcRenderer.invoke('ocr:deploy-service'),
   codeScanList: kind => ipcRenderer.invoke('code-scan:list', kind),
   codeScanCreate: input => ipcRenderer.invoke('code-scan:create', input),
   codeScanStart: id => ipcRenderer.invoke('code-scan:start', id),

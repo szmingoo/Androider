@@ -239,6 +239,7 @@ function registerIpc() {
     return file;
   });
   handle('ocr:deploy', input => codeScans.deployOcr(normalizeOcrSettings(input)));
+  handle('ocr:deploy-service', () => codeScans.deployService());
   handle('code-scan:environment', () => codeScans.environment());
   handle('code-scan:list', kind => codeScans.list(kind));
   handle('code-scan:create', input => codeScans.create(input));

@@ -126,17 +126,23 @@ export function OcrSettingsPage() {
   const disabled = !config || !!busy || status?.deploying;
 
   return <>
-    <div className="page-heading"><div><h1>OCR 配置</h1><p>连接运行 Open Code Review 的 Docker。</p></div>
-      {location === 'local' && <button className="button" disabled={disabled} onClick={() => config && void attempt('deploy', async () => {
-        await apply(await api.codeScanDeploy(config)); return '本地 OCR 已就绪，部署信息已保存。';
-      })}>{busy === 'deploy' ? <Loader2 className="spin" size={16}/> : <Container size={16}/>}部署 OCR</button>}
+    <div className="page-heading"><div><h1>扫描服务配置</h1><p>连接代码审查、安全检查和性能检查共用的扫描服务。</p></div>
+      <button className="button" disabled={disabled} onClick={() => void attempt('deploy', async () => {
+        const deployed = await api.codeScanDeployService();
+        await apply(deployed);
+        return '扫描环境已在本机部署，服务地址与访问令牌已自动填写并保存，可分享给同事使用。';
+      })}>{busy === 'deploy' ? <Loader2 className="spin" size={16}/> : <Container size={16}/>}部署环境</button>
     </div>
     <section className="config-card security-settings-card">
       <header><Container size={21}/><div><h2>运行环境</h2></div></header>
       {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
-        <label className="field">部署位置<select value={config.location} onChange={event => update({ location: event.target.value === 'remote' ? 'remote' : 'local', image: '' })}>
-          <option value="local">本地</option><option value="remote">非本地</option>
+        <label className="field">部署位置<select value={config.location} onChange={event => update({ location: event.target.value as OcrSettings['location'], image: '' })}>
+          <option value="local">本地 Docker</option><option value="remote">非本地 Docker</option><option value="service">HTTP 服务</option>
         </select></label>
+        {config.location === 'service' ? <>
+          <label className="field">服务地址<input value={config.serviceUrl} placeholder="http://127.0.0.1:8090" onChange={event => update({ serviceUrl: event.target.value })}/><small>点「部署环境」会自动填写；同事改为你的 IP（如 http://192.168.53.1:8090）即可共用。</small></label>
+          <label className="field">访问令牌 <span className="field-helper">可选</span><input type="password" value={config.serviceToken} placeholder="部署环境后自动生成，或填写服务端令牌" onChange={event => update({ serviceToken: event.target.value })}/></label>
+        </> : <>
         <label className="field">OCR 镜像<input value={config.image} placeholder="留空时自动识别兼容镜像" onChange={event => update({ image: event.target.value })}/></label>
         {config.location === 'remote' && <>
           <label className="field">Docker Context<input list="ocr-docker-contexts" value={config.context} placeholder="例如 company-docker" onChange={event => update({ context: event.target.value, sshHost: '' })}/>
@@ -156,12 +162,15 @@ export function OcrSettingsPage() {
             <small>公司提供私钥时选这里；不填则使用 SSH 默认密钥。私钥文件保留在您的电脑上，应用只记录路径。</small>
           </label>
         </>}
+        </>}
       </fieldset>}
-      {(busy === 'deploy' || status?.deploying) && <p className="security-hint" role="status">正在准备本地 OCR 镜像。首次部署可能需要下载镜像。</p>}
+      {(busy === 'deploy' || status?.deploying) && <p className="security-hint" role="status">正在部署扫描环境：构建 all-in-one 镜像并启动服务，首次可能需要数分钟下载依赖。</p>}
       {(error || status?.ocrError) && <div className="error-banner" role="alert">{error || status?.ocrError}</div>}
       {result && <div className="connection-reply" role="status">{result}</div>}
       <footer className="security-connect-footer">
-        <p>{location === 'remote' ? '非本地部署使用服务器上的 OCR 镜像及对应 Docker 权限，模型由服务器侧单独配置。' : '本地部署使用模型配置中的文本模型，完成后自动保存镜像和连接信息。'}</p>
+        <p>{location === 'service' ? 'HTTP 服务模式下，代码审查/安全检查/性能检查共用该服务（同一镜像已含 OCR）。文本模型取自模型配置，服务端需能访问模型地址。'
+          : location === 'remote' ? '非本地部署使用服务器上的 OCR 镜像及对应 Docker 权限，模型由服务器侧单独配置。'
+          : '本地部署使用模型配置中的文本模型，完成后自动保存镜像和连接信息。'}</p>
         <div className="button-group">
           <button className="button" disabled={disabled} onClick={() => config && void attempt('test', () => api.ocrTest(config))}><Plug size={15}/>测试连接</button>
           <button className="button primary" disabled={disabled} onClick={() => config && void attempt('save', async () => {

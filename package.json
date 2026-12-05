@@ -1,6 +1,6 @@
 {
   "name": "androider",
-  "version": "1.0.44",
+  "version": "1.0.46",
   "description": "Androider AI-powered Android automation testing studio",
   "main": "dist/main.cjs",
   "author": "Androider",

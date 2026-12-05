@@ -10,11 +10,13 @@ export type GitLabSettings = { baseUrl: string; projects: string[]; allowTokenPr
 export type GitLabInput = GitLabSettings & { token?: string };
 export type GitLabState = GitLabSettings & { hasToken: boolean; warning?: string };
 export interface OcrSettings {
-  location: 'local' | 'remote';
+  location: 'local' | 'remote' | 'service';
   context: string;
   sshHost: string;
   image: string;
   sshKeyPath: string;
+  serviceUrl: string;
+  serviceToken: string;
 }
 export type CodeScanInput =
   | { kind: 'review'; mode: 'mr'; url: string }
@@ -82,6 +84,7 @@ export interface CodeScanEnvironment {
   model: string;
   deploying: boolean;
   gitlab: boolean;
+  service: boolean;
   ocrImage?: string;
   ocrError?: string;
   ocrModelUrl?: string;
@@ -100,6 +103,7 @@ export interface CodeScanApi {
   ocrPickSshKey(): Promise<string | null>;
   codeScanEnvironment(): Promise<CodeScanEnvironment>;
   codeScanDeploy(config: OcrSettings): Promise<OcrSettings>;
+  codeScanDeployService(): Promise<OcrSettings>;
   codeScanList(kind: CodeScanKind): Promise<CodeScanRow[]>;
   codeScanCreate(input: CodeScanInput): Promise<CodeScanRow>;
   codeScanStart(id: string): Promise<CodeScanRow>;
