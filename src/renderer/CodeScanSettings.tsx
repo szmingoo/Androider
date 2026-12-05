@@ -87,6 +87,7 @@ export function GitLabSettingsPage() {
 export function OcrSettingsPage() {
   const [config, setConfig] = useState<OcrSettings>();
   const [status, setStatus] = useState<CodeScanEnvironment>();
+  const [showToken, setShowToken] = useState(false);
   const { busy, error, result, setError, attempt } = useAction();
 
   useEffect(() => {
@@ -112,6 +113,7 @@ export function OcrSettingsPage() {
 
   async function apply(value: OcrSettings) {
     setConfig(value);
+    setShowToken(false);
     setStatus(await api.codeScanEnvironment());
   }
   function update(change: Partial<OcrSettings>) { setConfig(current => current && { ...current, ...change }); }
@@ -129,7 +131,14 @@ export function OcrSettingsPage() {
       <header><Container size={21}/><div><h2>运行环境</h2></div></header>
       {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
         <label className="field">服务地址<input value={config.serviceUrl} placeholder="http://127.0.0.1:8090" onChange={event => update({ serviceUrl: event.target.value })}/><small>点「配置环境」会在本机自动部署，完成后自动填写地址和访问令牌；同事把地址改成部署机的 IP（如 http://192.168.53.1:8090）即可共用。</small></label>
-        <label className="field">访问令牌 <span className="field-helper">可选</span><input type="password" value={config.serviceToken} placeholder="配置环境后自动生成，或填写服务端令牌" onChange={event => update({ serviceToken: event.target.value })}/></label>
+        <label className="field">访问令牌 <span className="field-helper">可选</span><div className="security-key">
+          <input aria-label="扫描服务访问令牌" type={showToken ? 'text' : 'password'} autoComplete="new-password"
+            value={config.serviceToken} placeholder="配置环境后自动生成，或填写服务端令牌"
+            onChange={event => update({ serviceToken: event.target.value })}/>
+          <button className="icon-button" type="button" aria-label={showToken ? '隐藏访问令牌' : '显示访问令牌'}
+            aria-pressed={showToken} disabled={!config.serviceToken} onClick={() => setShowToken(value => !value)}
+          >{showToken ? <EyeOff size={16}/> : <Eye size={16}/>}</button>
+        </div></label>
       </fieldset>}
       {(busy === 'deploy' || status?.deploying) && <p className="security-hint" role="status">正在配置扫描环境：构建 all-in-one 镜像并启动服务，首次可能需要数分钟下载依赖；完成后会自动填写服务地址和访问令牌。</p>}
       {(error || status?.ocrError) && <div className="error-banner" role="alert">{error || status?.ocrError}</div>}
