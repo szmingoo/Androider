@@ -10,10 +10,10 @@ import type { WorkspaceModel } from '../shared/model-config';
 
 const exec = promisify(execFile);
 const localEngine = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock';
-const ocrImage = 'androider-ocr:1.14.6';
-const staticImage = 'androider-code-scan:1';
-const serviceImage = 'androider-scan-service:1';
-const serviceContainer = 'androider-scan-service';
+const ocrImage = 'appauto-ocr:1.14.6';
+const staticImage = 'appauto:1';
+const serviceImage = 'appauto-service:1';
+const serviceContainer = 'appauto-service';
 const servicePort = 8090;
 const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', sshKeyPath: '', serviceUrl: '', serviceToken: '' };
 // 扫描服务固定为 HTTP 模式；本机 Docker 常量仍需 local 位置用于镜像构建。
@@ -82,8 +82,8 @@ export function dockerModel(model: WorkspaceModel | undefined, config: OcrSettin
   return { url: /\/chat\/completions$/i.test(value) ? value : `${value}/chat/completions`, name: model.model, key: model.apiKey || 'no-auth' };
 }
 
-const sshMarker = '# >>> androider-ocr >>>';
-const sshMarkerEnd = '# <<< androider-ocr <<<';
+const sshMarker = '# >>> appauto-ocr >>>';
+const sshMarkerEnd = '# <<< appauto-ocr <<<';
 
 /** Copy the user-picked key into ~/.ssh and lock it down. Windows OpenSSH refuses keys
  *  whose ACL grants other accounts access (UNPROTECTED PRIVATE KEY FILE); keys picked from
@@ -92,7 +92,7 @@ const sshMarkerEnd = '# <<< androider-ocr <<<';
 function managedIdentity(keyPath: string): string {
   const dir = path.join(os.homedir(), '.ssh');
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const target = path.join(dir, 'androider-ocr-identity');
+  const target = path.join(dir, 'appauto-ocr-identity');
   fs.copyFileSync(keyPath, target);
   if (process.platform === 'win32') {
     // Reset inherited ACLs (the usual cause of "too open"), then grant only current user + SYSTEM.
@@ -176,7 +176,7 @@ export async function assertService(config: OcrSettings) {
   let data: unknown;
   try { data = await response.json(); } catch { throw new Error('扫描服务返回的内容不是有效 JSON。'); }
   const health = data as { ok?: unknown; service?: unknown };
-  if (health.ok !== true || !['code-scan', 'androider-code-scan', 'ioser-code-scan'].includes(String(health.service))) throw new Error('目标地址不是兼容的扫描服务。');
+  if (health.ok !== true || String(health.service) !== 'appauto') throw new Error('目标地址不是兼容的 appauto 扫描服务。');
 }
 
 export function serviceHealthy(config: OcrSettings) {
@@ -366,8 +366,8 @@ export class ScannerImages {
   }
 }
 
-const nameOf = (id: string) => `androider-code-scan-${id}`;
-const label = 'cn.androider.code-scan.task';
+const nameOf = (id: string) => `appauto-${id}`;
+const label = 'cn.appauto.task';
 const eventPrefix = 'AUTOTEST_CODE_REVIEW ';
 type RunnerEvent = { stage?: string; result?: unknown; error?: string };
 

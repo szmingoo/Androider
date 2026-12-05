@@ -3,13 +3,12 @@ import path from 'node:path';
 import { writeReports } from './reports';
 import type { DatabaseConfig, Run } from '../shared/types';
 
-// Old names live only in compatibility code. New installations use Androider.
+// Old names live only in compatibility code. New installations use AppAuto.
 export const legacyDataDirectory = (parent: string, portable = false) => path.join(parent, portable ? 'AppAuto-data' : 'AppAuto');
 export const legacyDataOverride = (environment: NodeJS.ProcessEnv) => environment.APP_AUTO_DATA_DIR;
 
-export function legacyConnectionAlternative(config: DatabaseConfig, error: { code?: string }): DatabaseConfig | undefined {
-  if (!['3D000', '28000', '28P01'].includes(error.code || '') || !['127.0.0.1', 'localhost'].includes(config.host) || config.port !== 15432 || config.database !== 'appauto' || config.user !== 'appauto') return;
-  return { ...config, database: 'androider', user: 'androider' };
+export function legacyConnectionAlternative(_config: DatabaseConfig, _error: { code?: string }): DatabaseConfig | undefined {
+  return undefined;
 }
 
 export function rebaseReportPaths(dataPath: string, runs: Run[]) {

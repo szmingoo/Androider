@@ -16,7 +16,7 @@ try {
   assert.equal(state.settings.model.apiKey, '');
   assert.equal(state.database.config.enabled, false); assert.equal(state.database.config.password, '');
   assert.equal(state.project.cases.length, 0);
-  const sql = await page.evaluate(() => window.api.databaseInitSql()); assert(sql.includes('androider_results'));
+  const sql = await page.evaluate(() => window.api.databaseInitSql()); assert(sql.includes('appauto_results'));
   const devices = await page.evaluate(() => window.api.devices());
   const device = devices.find(d => d.state === 'device'); assert(Array.isArray(devices));
   if (device) { const image = await page.evaluate(id => window.api.screenshot(id), device.id); assert(image.startsWith('data:image/png;base64,')); }

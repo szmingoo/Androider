@@ -1,10 +1,10 @@
-name: androider-testlab
+name: appauto-testlab
 services:
   testlab:
     build:
       context: ./test-apk/server
       dockerfile: Dockerfile
-    container_name: androider-testlab
+    container_name: appauto-testlab
     restart: unless-stopped
     ports:
       - "0.0.0.0:8765:8765"
@@ -12,7 +12,7 @@ services:
       TESTLAB_DB_PATH: /data/testlab.sqlite3
       TESTLAB_INITIAL_PASSWORD: ${TESTLAB_INITIAL_PASSWORD:-123456}
     volumes:
-      - androider-testlab-data:/data
+      - appauto-testlab-data:/data
     healthcheck:
       test:
         - CMD
@@ -24,5 +24,5 @@ services:
       retries: 12
 
 volumes:
-  androider-testlab-data:
-    name: androider-testlab-data
+  appauto-testlab-data:
+    name: appauto-testlab-data

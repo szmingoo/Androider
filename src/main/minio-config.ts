@@ -9,7 +9,7 @@ import { atomicWrite } from './atomic-write';
 import { decryptCredential } from './credentials';
 import type { MinioConfig, MinioState } from '../shared/regression';
 
-const empty: MinioConfig = { endpoint: '', bucket: 'androider', prefix: 'regression', accessKey: '', secretKey: '' };
+const empty: MinioConfig = { endpoint: '', bucket: 'appauto', prefix: 'regression', accessKey: '', secretKey: '' };
 export const maxRegressionYamlBytes = 1024 * 1024;
 
 export function validateMinioConfig(value: MinioConfig) {
@@ -118,7 +118,7 @@ export function minioStorage(input: MinioConfig) {
     },
     async probe() {
       const key = [config.prefix, '.connection-test', randomUUID()].filter(Boolean).join('/');
-      const sample = Buffer.from('androider');
+      const sample = Buffer.from('appauto');
       await client.putObject(config.bucket, key, sample);
       try {
         const data = await client.getObject(config.bucket, key);

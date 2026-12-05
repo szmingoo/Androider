@@ -181,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with _lock:
             running = len(_tasks)
-        reply(self, 200, {"ok": True, "service": "code-scan", "version": 1,
+        reply(self, 200, {"ok": True, "service": "appauto", "version": 1,
                           "running": running, "concurrency": MAX_CONCURRENCY})
 
     def do_POST(self):

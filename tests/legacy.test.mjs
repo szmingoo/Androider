@@ -37,9 +37,9 @@ test('brand migration preserves encrypted credentials, cases, prompt and report 
   assert.equal(migrateLegacyProfile(source, destination), false);
   assert.equal(fs.readFileSync(path.join(destination, 'settings.json'), 'utf8'), 'new-user-settings');
 });
-test('legacy connection fallback is restricted to the migrated local database', () => {
+test('legacy database connection fallback is disabled', () => {
   const config = { host: '127.0.0.1', port: 15432, database: 'appauto', user: 'appauto', password: 'fixture', enabled: true, ssl: false };
-  assert.deepEqual(legacyConnectionAlternative(config, { code: '3D000' }), { ...config, database: 'androider', user: 'androider' });
+  assert.equal(legacyConnectionAlternative(config, { code: '3D000' }), undefined);
   assert.equal(legacyConnectionAlternative({ ...config, host: 'remote.example.com' }, { code: '3D000' }), undefined);
   assert.equal(legacyConnectionAlternative(config, { code: 'ECONNREFUSED' }), undefined);
 });

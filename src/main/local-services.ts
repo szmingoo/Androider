@@ -8,11 +8,11 @@ import { safeStorage } from 'electron';
 
 const exec = promisify(execFile);
 const postgresImage = 'postgres:16-alpine';
-const postgresInitMount = '/docker-entrypoint-initdb.d/001-androider.sql';
+const postgresInitMount = '/docker-entrypoint-initdb.d/001-appauto.sql';
 const services = {
-  postgres: { title: 'PostgreSQL', project: 'androider', compose: 'docker-compose.yml', containerPort: 5432, port: 15432, volume: 'androider-postgres16-data', destination: '/var/lib/postgresql/data', variable: 'ANDROIDER_DB_PASSWORD', secretEnv: 'POSTGRES_PASSWORD' },
-  mobsf: { title: 'MobSF', project: 'androider-security', compose: 'docker-compose.mobsf.yml', containerPort: 8000, port: 18000, volume: 'androider-security_androider-mobsf-data', destination: '/home/mobsf/.MobSF', variable: 'ANDROIDER_MOBSF_API_KEY', secretEnv: 'MOBSF_API_KEY' },
-  minio: { title: 'MinIO', project: 'androider-storage', compose: 'docker-compose.minio.yml', containerPort: 9000, port: 19092, volume: 'androider-minio-data', destination: '/data', variable: 'ANDROIDER_MINIO_SECRET', secretEnv: 'MINIO_ROOT_PASSWORD' }
+  postgres: { title: 'PostgreSQL', project: 'appauto', compose: 'docker-compose.yml', containerPort: 5432, port: 15432, volume: 'appauto-postgres16-data', destination: '/var/lib/postgresql/data', variable: 'APPAUTO_DB_PASSWORD', secretEnv: 'POSTGRES_PASSWORD' },
+  mobsf: { title: 'MobSF', project: 'appauto-security', compose: 'docker-compose.mobsf.yml', containerPort: 8000, port: 18000, volume: 'appauto-security_appauto-mobsf-data', destination: '/home/mobsf/.MobSF', variable: 'APPAUTO_MOBSF_API_KEY', secretEnv: 'MOBSF_API_KEY' },
+  minio: { title: 'MinIO', project: 'appauto-storage', compose: 'docker-compose.minio.yml', containerPort: 9000, port: 19092, volume: 'appauto-minio-data', destination: '/data', variable: 'APPAUTO_MINIO_SECRET', secretEnv: 'MINIO_ROOT_PASSWORD' }
 } as const;
 
 export type LocalService = keyof typeof services;
@@ -107,7 +107,7 @@ export async function deployLocalService(service: LocalService, options: {
   const spec = services[service];
   const docker = await localDocker();
   if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Windows 凭据加密不可用，无法保存本机服务连接信息。');
-  const dockerName = `androider-${service}`;
+  const dockerName = `appauto-${service}`;
   const inspect = async (): Promise<Container | undefined> => {
     try { return JSON.parse(await docker(['inspect', '--type', 'container', '--format', '{{json .}}', dockerName])); }
     catch (error) {
@@ -145,7 +145,7 @@ export async function deployLocalService(service: LocalService, options: {
       catch { throw new Error('无法保存 PostgreSQL 初始化 SQL。请检查本机部署目录和 init.sql 文件后重试。'); }
     }
     const variables = { [spec.variable]: secret };
-    if (service === 'postgres') Object.assign(variables, { ANDROIDER_DB_VOLUME: volume, ANDROIDER_DB_VOLUME_EXTERNAL: String(volume !== spec.volume) });
+    if (service === 'postgres') Object.assign(variables, { APPAUTO_DB_VOLUME: volume, APPAUTO_DB_VOLUME_EXTERNAL: String(volume !== spec.volume) });
     try {
       await docker(['compose', '--project-name', spec.project, '-f', compose, 'up', '-d', '--no-deps', recreate ? '--force-recreate' : '--no-recreate', service], { variables, timeout: 20 * 60 * 1000 });
     } catch (error) { throw commandError(error); }
@@ -174,7 +174,7 @@ export async function deployLocalService(service: LocalService, options: {
   let needsRecreate = false;
   if (service === 'postgres' && labels?.['com.docker.compose.project'] === spec.project &&
       labels?.['com.docker.compose.service'] === 'postgres' && container.Config.Image !== postgresImage) {
-    if (!/(?:^|[:])16(?:[-.]|$)/.test(container.Config.Image)) throw new Error('现有 Androider PostgreSQL 容器不是 PostgreSQL 16。请先备份数据并迁移后再部署。');
+    if (!/(?:^|[:])16(?:[-.]|$)/.test(container.Config.Image)) throw new Error('现有 Code-scan PostgreSQL 容器不是 PostgreSQL 16。请先备份数据并迁移后再部署。');
     needsRecreate = true;
   }
   const volume = container.Mounts.find(mount => mount.Type === 'volume' && mount.Destination === spec.destination)?.Name;
@@ -184,10 +184,10 @@ export async function deployLocalService(service: LocalService, options: {
     bindings.length !== 1 || !allowedBindingHosts.has(binding?.HostIp ?? '') || binding?.HostPort !== String(spec.port)) {
     throw new Error(`Docker 已有同名容器 ${dockerName}，但它的项目、端口或数据卷与 Androider 配置不同。请手动配置连接。`);
   }
-  if (service === 'postgres' && (varValue(container.Config.Env, 'POSTGRES_DB') !== 'androider' || varValue(container.Config.Env, 'POSTGRES_USER') !== 'androider')) {
+  if (service === 'postgres' && (varValue(container.Config.Env, 'POSTGRES_DB') !== 'appauto' || varValue(container.Config.Env, 'POSTGRES_USER') !== 'appauto')) {
     throw new Error('已有 PostgreSQL 容器使用其他数据库名称或用户名，请手动配置连接。');
   }
-  if (service === 'minio' && varValue(container.Config.Env, 'MINIO_ROOT_USER') !== 'androider') {
+  if (service === 'minio' && varValue(container.Config.Env, 'MINIO_ROOT_USER') !== 'appauto') {
     throw new Error('已有 MinIO 容器使用其他访问密钥，请手动配置连接。');
   }
   const containerSecret = varValue(container.Config.Env, spec.secretEnv);

@@ -1,29 +1,29 @@
-name: androider
+name: appauto
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: androider-postgres
+    container_name: appauto-postgres
     restart: unless-stopped
     ports:
       - "0.0.0.0:15432:5432"
     environment:
-      POSTGRES_DB: androider
-      POSTGRES_USER: androider
-      POSTGRES_PASSWORD: ${ANDROIDER_DB_PASSWORD:?Run node scripts/setup-db.mjs first}
+      POSTGRES_DB: appauto
+      POSTGRES_USER: appauto
+      POSTGRES_PASSWORD: ${APPAUTO_DB_PASSWORD:?Run node scripts/setup-db.mjs first}
     volumes:
-      - androider-postgres-data:/var/lib/postgresql/data
+      - appauto-postgres-data:/var/lib/postgresql/data
       - type: bind
         source: ./database/init.sql
-        target: /docker-entrypoint-initdb.d/001-androider.sql
+        target: /docker-entrypoint-initdb.d/001-appauto.sql
         read_only: true
         bind:
           create_host_path: false
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U androider -d androider"]
+      test: ["CMD-SHELL", "pg_isready -U appauto -d appauto"]
       interval: 5s
       timeout: 3s
       retries: 12
 volumes:
-  androider-postgres-data:
-    name: ${ANDROIDER_DB_VOLUME:-androider-postgres16-data}
-    external: ${ANDROIDER_DB_VOLUME_EXTERNAL:-false}
+  appauto-postgres-data:
+    name: ${APPAUTO_DB_VOLUME:-appauto-postgres16-data}
+    external: ${APPAUTO_DB_VOLUME_EXTERNAL:-false}
