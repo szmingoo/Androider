@@ -2,6 +2,27 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Api } from '../shared/types';
 const api: Api = {
   state: () => ipcRenderer.invoke('state'),
+  gitlabState: () => ipcRenderer.invoke('gitlab:state'),
+  gitlabSave: config => ipcRenderer.invoke('gitlab:save', config),
+  gitlabTest: config => ipcRenderer.invoke('gitlab:test', config),
+  gitlabToken: () => ipcRenderer.invoke('gitlab:token'),
+  gitlabClearToken: () => ipcRenderer.invoke('gitlab:clear'),
+  ocrState: () => ipcRenderer.invoke('ocr:state'),
+  ocrSave: config => ipcRenderer.invoke('ocr:save', config),
+  ocrTest: config => ipcRenderer.invoke('ocr:test', config),
+  ocrContexts: () => ipcRenderer.invoke('ocr:contexts'),
+  codeScanEnvironment: () => ipcRenderer.invoke('code-scan:environment'),
+  codeScanDeploy: config => ipcRenderer.invoke('ocr:deploy', config),
+  codeScanList: kind => ipcRenderer.invoke('code-scan:list', kind),
+  codeScanCreate: input => ipcRenderer.invoke('code-scan:create', input),
+  codeScanStart: id => ipcRenderer.invoke('code-scan:start', id),
+  codeScanStop: id => ipcRenderer.invoke('code-scan:stop', id),
+  codeScanCleanup: id => ipcRenderer.invoke('code-scan:cleanup', id),
+  codeScanDelete: id => ipcRenderer.invoke('code-scan:delete', id),
+  codeScanReport: id => ipcRenderer.invoke('code-scan:report', id),
+  codeScanExport: id => ipcRenderer.invoke('code-scan:export', id),
+  codeScanOpenTarget: id => ipcRenderer.invoke('code-scan:open-target', id),
+  codeScanOpenFinding: (id, index) => ipcRenderer.invoke('code-scan:open-finding', id, index),
   apkDiffState: () => ipcRenderer.invoke('apk-diff:state'),
   apkDiffPick: input => ipcRenderer.invoke('apk-diff:pick', input),
   apkDiffClear: input => ipcRenderer.invoke('apk-diff:clear', input),
@@ -51,7 +72,13 @@ const api: Api = {
   saveSettings: settings => ipcRenderer.invoke('settings:save', settings),
   testModel: (config, kind) => ipcRenderer.invoke('models:test', config, kind),
   listModels: (config, kind) => ipcRenderer.invoke('models:list', config, kind),
-  startLmStudioModel: (config, kind) => ipcRenderer.invoke('models:lm-studio-start', config, kind),
+  deployLmStudioModel: kind => ipcRenderer.invoke('models:lm-studio-deploy', kind),
+  stopLmStudioModel: kind => ipcRenderer.invoke('models:lm-studio-stop', kind),
+  onLmStudioDeploy: callback => {
+    const listener = (_event: unknown, update: Parameters<typeof callback>[0]) => callback(update);
+    ipcRenderer.on('models:lm-studio-deploy', listener);
+    return () => ipcRenderer.removeListener('models:lm-studio-deploy', listener);
+  },
   savePrompt: prompt => ipcRenderer.invoke('prompt:save', prompt),
   openPrompt: () => ipcRenderer.invoke('prompt:open'),
   devices: () => ipcRenderer.invoke('devices'),

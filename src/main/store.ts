@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { decryptCredential } from './credentials';
 import { atomicWrite } from './atomic-write';
 import type { Project, Settings, Run } from '../shared/types';
-import { inferModelProvider, type WorkspaceModel } from '../shared/model-config';
+import type { WorkspaceModel } from '../shared/model-config';
 
 type StoredModel = Partial<WorkspaceModel> & { baseUrl: string; encryptedKey?: string; family?: string };
 
@@ -65,7 +65,7 @@ export class Store {
         const credential = decryptCredential(source.encryptedKey, settingsFile, label);
         if (credential.warning) this.credentialWarnings.push(credential.warning);
         return {
-          provider: source.provider || inferModelProvider(source.baseUrl), baseUrl: source.baseUrl, model: source.model || '',
+          baseUrl: source.baseUrl, model: source.model || '',
           legacyFamily: source.legacyFamily || source.family,
           apiKey: source.encryptedKey ? credential.value : source.apiKey || ''
         };

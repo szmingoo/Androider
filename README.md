@@ -140,7 +140,7 @@ MiniCPM 执行点击或输入时，目标不在当前画面内会自动滚动查
 
 在“项目设置 → 数据库配置”点击“部署环境”。Androider 检查本机 Docker Desktop，部署并验证 PostgreSQL 后自动填写和保存主机 `127.0.0.1`、端口 `15432`、数据库和用户名 `androider` 及密码。命名卷持久化数据库，首次建库时自动执行初始化 SQL。要载入数据库工作空间，再点击“连接并使用”。若正在使用公司数据库，请先断开连接。
 
-本地部署使用 `hub.designorder.cn/autotest/postgres:16-alpine` 镜像和 `androider-postgres16-data` 数据卷。已有旧主版本数据时，先做逻辑备份并恢复到 PostgreSQL 16，再切换容器。
+本地部署使用官方 `postgres:16-alpine` 镜像和 `androider-postgres16-data` 数据卷。已有旧主版本数据时，先做逻辑备份并恢复到 PostgreSQL 16，再切换容器。
 
 源码目录也可手动部署本机开发数据库。
 

@@ -12,21 +12,29 @@ export const modelProviders = {
 } as const;
 
 export type ModelProvider = keyof typeof modelProviders;
-export type WorkspaceModel = ModelConfig & { provider: ModelProvider; legacyFamily?: string };
+// 厂商字段不再由 UI 存储；仅保留类型供地址推断使用。模型行为完全由 baseUrl / model 自动推断。
+export type WorkspaceModel = ModelConfig & { legacyFamily?: string };
 export type ModelKind = 'text' | 'vision';
 export const modelKindLabels = { text: '文本模型', vision: '多模态模型' } as const;
-export const emptyTextModel: WorkspaceModel = { provider: 'local', baseUrl: modelProviders.local.baseUrl, model: '', apiKey: '' };
+export const emptyTextModel: WorkspaceModel = { baseUrl: modelProviders.local.baseUrl, model: '', apiKey: '' };
 
-export interface LmStudioStartResult {
-  models: string[];
-  instanceId?: string;
+export interface LmStudioDeployResult {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  port: number;
 }
 
-export function isLocalLmStudioTarget({ provider, baseUrl }: WorkspaceModel) {
-  if (provider !== 'local' || !URL.canParse(baseUrl)) return false;
-  const url = new URL(baseUrl);
-  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    && /^\/(?:v1(?:\/chat\/completions)?\/?)?$/.test(url.pathname);
+export interface LmStudioDeployProgress {
+  kind: ModelKind;
+  message: string;
+  state: 'running' | 'done' | 'error';
+}
+
+export interface LmStudioStopResult {
+  model: string;
+  stopped: boolean;
+  message: string;
 }
 
 export function inferModelProvider(baseUrl: string): ModelProvider {
@@ -40,6 +48,20 @@ export function inferModelProvider(baseUrl: string): ModelProvider {
   return 'custom';
 }
 
+// 判断模型服务地址是否指向本地/内网部署（LM Studio、Ollama、vLLM 或局域网机器）。
+// 仅用于决定"是否先尝试 LM Studio 专用列表接口"；无论如何最终都会回退到通用 /models。
+export function isLocalModelUrl(baseUrl: string): boolean {
+  if (!URL.canParse(baseUrl)) return false;
+  const host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (['localhost', '0.0.0.0', '::1', 'host.docker.internal'].includes(host)) return true;
+  if (/^127\./.test(host) || /^169\.254\./.test(host)) return true;
+  if (/^10\./.test(host)) return true;
+  if (/^192\.168\./.test(host)) return true;
+  const private172 = host.match(/^172\.(\d+)\./);
+  if (private172 && Number(private172[1]) >= 16 && Number(private172[1]) <= 31) return true;
+  return false;
+}
+
 export function usesMiniCpmAdapter({ model, legacyFamily }: WorkspaceModel) {
   return legacyFamily === 'minicpm-v' || /mini[-_]?cpm/i.test(model);
 }
@@ -47,8 +69,10 @@ export function usesMiniCpmAdapter({ model, legacyFamily }: WorkspaceModel) {
 // A missing family selects Midscene's generic vision adapter.
 export function midsceneModelFamily(config: WorkspaceModel) {
   if (usesMiniCpmAdapter(config)) return 'qwen3-vl'; // The MiniCPM adapter emits this format for Midscene.
-  const { provider, legacyFamily } = config;
+  const { legacyFamily } = config;
   const id = config.model.toLowerCase().replace(/_/g, '-');
+  // 豆包的推理接入点 ID 以 ep- 开头，无法只靠地址判断；模型名命中 doubao/ep- 时也能正确推断。
+  const provider: ModelProvider = /^(ep-|doubao)|doubao/i.test(id) ? 'doubao' : inferModelProvider(config.baseUrl);
   if (legacyFamily) return legacyFamily;
   if (/qwen[-.]?2[.-]5[-.]?vl/.test(id)) return 'qwen2.5-vl';
   if (/qwen[-.]?3[.-]5/.test(id)) return 'qwen3.5';

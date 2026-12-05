@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, CircleHelp, Eye, EyeOff, FileText, Loader2, Play, PlugZap, RefreshCw, Sparkles } from 'lucide-react';
-import { emptyTextModel, isLocalLmStudioTarget, usesMiniCpmAdapter, midsceneModelFamily, modelKindLabels, modelProviders, type ModelKind, type ModelProvider, type WorkspaceModel } from '../shared/model-config';
+import { Check, CheckCircle2, CircleHelp, Download, Eye, EyeOff, FileText, Loader2, PlugZap, Power, RefreshCw, Sparkles } from 'lucide-react';
+import { emptyTextModel, modelKindLabels, type LmStudioDeployProgress, type ModelKind, type WorkspaceModel } from '../shared/model-config';
 import type { Settings } from '../shared/types';
 
 const api = window.api;
-const providerIds = Object.keys(modelProviders) as ModelProvider[];
-type ModelAction = 'list' | 'test' | 'start';
+type ModelAction = 'list' | 'test' | 'deploy' | 'stop';
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': Error: /, '');
 
 export function ModelPage({ initial, migration, onSave, notice }: {
@@ -15,7 +14,11 @@ export function ModelPage({ initial, migration, onSave, notice }: {
   const [text, setText] = useState(initial.textModel ?? emptyTextModel);
   const [pending, setPending] = useState<'save' | { kind: ModelKind; action: ModelAction }>();
   const [error, setError] = useState('');
+  const [deployProgress, setDeployProgress] = useState<Partial<Record<ModelKind, { message: string; state: LmStudioDeployProgress['state'] }>>>({});
   const canSave = !!vision.baseUrl.trim() && (!text.model.trim() || !!text.baseUrl.trim());
+  useEffect(() => api.onLmStudioDeploy(update => setDeployProgress(current => ({
+    ...current, [update.kind]: { message: update.message, state: update.state }
+  }))), []);
 
   async function save() {
     setPending('save'); setError('');
@@ -36,76 +39,68 @@ export function ModelPage({ initial, migration, onSave, notice }: {
     {migration && <p className="form-note" role="status"><CircleHelp size={15}/>{migration}</p>}
     {error && <p className="error-banner" role="alert">{error}</p>}
     <div className="model-config-layout">
-      <ModelConnection kind="vision" model={vision} setModel={setVision} pending={pending} setPending={setPending}/>
-      <ModelConnection kind="text" model={text} setModel={setText} pending={pending} setPending={setPending}/>
+      <ModelConnection kind="vision" model={vision} setModel={setVision} pending={pending} setPending={setPending} deployProgress={deployProgress.vision}/>
+      <ModelConnection kind="text" model={text} setModel={setText} pending={pending} setPending={setPending} deployProgress={deployProgress.text}/>
     </div>
   </>;
 }
 
-function ModelConnection({ kind, model, setModel, pending, setPending }: {
+function ModelConnection({ kind, model, setModel, pending, setPending, deployProgress }: {
   kind: ModelKind; model: WorkspaceModel; setModel: React.Dispatch<React.SetStateAction<WorkspaceModel>>;
   pending: 'save' | { kind: ModelKind; action: ModelAction } | undefined;
   setPending: (value?: 'save' | { kind: ModelKind; action: ModelAction }) => void;
+  deployProgress?: { message: string; state: LmStudioDeployProgress['state'] };
 }) {
   const [models, setModels] = useState<string[]>([]);
-  const [downloaded, setDownloaded] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
   const busy = typeof pending === 'object' && pending.kind === kind ? pending.action : undefined;
-  const provider = modelProviders[model.provider];
   const vision = kind === 'vision';
   const title = modelKindLabels[kind];
-  const family = midsceneModelFamily(model);
-  const adapter = usesMiniCpmAdapter(model) ? 'MiniCPM-V' : family || 'OpenAI 兼容通用模式';
   const canTest = Boolean(model.baseUrl.trim() && model.model.trim());
-  const local = isLocalLmStudioTarget(model);
   useEffect(() => { if (pending === 'save') setRevealed(false); }, [pending]);
 
   function update(changes: Partial<WorkspaceModel>) {
     setModel(current => {
       const next = { ...current, ...changes };
-      if (next.provider !== current.provider || next.model !== current.model || next.baseUrl !== current.baseUrl) delete next.legacyFamily;
+      if (next.model !== current.model || next.baseUrl !== current.baseUrl) delete next.legacyFamily;
       return next;
     });
     setReply(''); setError('');
   }
-  function pickProvider(id: ModelProvider) {
-    const preset = modelProviders[id];
-    update({ provider: id, baseUrl: preset.baseUrl, model: vision ? preset.model : '', apiKey: '' });
-    clearLists(); setRevealed(false);
-  }
-  function clearLists() { setModels([]); setDownloaded([]); }
+  function clearLists() { setModels([]); }
   async function task(actionName: ModelAction, action: () => Promise<void>) {
     setPending({ kind, action: actionName }); setReply(''); setError('');
     try { await action(); }
     catch (cause) { setError(errorText(cause)); }
     finally { setPending(undefined); }
   }
-  const launch = () => task('start', async () => {
-    const result = await api.startLmStudioModel(model, kind);
-    if (result.instanceId) {
-      update({ model: result.instanceId });
-      setReply(`LM Studio 模型 ${result.instanceId} 已就绪。保存配置后即可使用。`);
-    } else {
-      setReply('请在下方选择已下载的模型，再点击启动。');
-    }
-    setDownloaded(result.instanceId ? [] : result.models);
-  });
 
   return <section className="config-card unified-model" aria-labelledby={`${kind}-model-title`}>
-      <header><span className="stat-icon purple">{vision ? <Sparkles size={21}/> : <FileText size={21}/>}</span><div><h2 id={`${kind}-model-title`}>{title}</h2><p>{vision ? '用于截图识别、页面对比中的图像分析和 AI 界面执行。' : '用于根据需求文档生成测试用例。'}</p></div></header>
+      <header><span className="stat-icon purple">{vision ? <Sparkles size={21}/> : <FileText size={21}/>}</span><div><h2 id={`${kind}-model-title`}>{title}</h2><p>{vision ? '用于截图识别、页面对比中的图像分析和 AI 界面执行。' : '用于根据需求文档生成测试用例。'}</p></div>
+        <div className="lm-model-actions">
+          <button className="button" disabled={!!pending} onClick={() => void task('deploy', async () => {
+            const deployed = await api.deployLmStudioModel(kind);
+            update({ baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey });
+            clearLists();
+            setReply(`${deployed.model} 已部署并加载，模型信息已自动填写。点击“保存配置”后生效。`);
+          })}>{busy === 'deploy' ? <Loader2 size={15} className="spin"/> : <Download size={15}/>}部署 LM Studio 模型</button>
+          <button className="button" disabled={!!pending} title="仅从 LM Studio 内存中卸载模型，不会删除已下载的模型文件" onClick={() => void task('stop', async () => {
+            const stopped = await api.stopLmStudioModel(kind);
+            setReply(stopped.message);
+          })}>{busy === 'stop' ? <Loader2 size={15} className="spin"/> : <Power size={15}/>}停运 LM Studio 模型</button>
+        </div>
+      </header>
+      {deployProgress && <p className={`form-note deploy-progress ${deployProgress.state}`} role="status">
+        {deployProgress.state === 'done' ? <CheckCircle2 size={15}/> : <CircleHelp size={15}/>}{deployProgress.message}
+      </p>}
       <fieldset disabled={!!pending}>
-        <label className="field">模型厂商
-          <select aria-label="模型厂商" value={model.provider} onChange={event => pickProvider(event.target.value as ModelProvider)}>
-            {providerIds.map(id => <option key={id} value={id}>{modelProviders[id].name}</option>)}
-          </select>
-        </label>
         <label className="field">服务地址 <span className="field-helper">Base URL</span>
-          <input aria-label="服务地址" value={model.baseUrl} placeholder={provider.baseUrl || 'https://example.com/v1'} onChange={event => {
+          <input aria-label="服务地址" value={model.baseUrl} placeholder="https://example.com/v1" onChange={event => {
             update({ baseUrl: event.target.value }); clearLists();
           }}/>
-          {model.provider === 'local' && <small>填写本地服务的兼容地址，例如 LM Studio 的 http://localhost:1234/v1 或 Ollama 的 http://localhost:11434/v1。</small>}
+          <small>填写任意 OpenAI 兼容服务的地址（本地部署工具或云端服务均可），例如 http://localhost:1234/v1、http://localhost:11434/v1 或 HTTPS 云端地址。模型类型会自动识别。</small>
         </label>
         <label className="field">API Key <span className="field-helper">本地免鉴权可留空</span>
           <div className="input-with-button"><input aria-label="API Key" type={revealed ? 'text' : 'password'} autoComplete="off" value={model.apiKey}
@@ -115,7 +110,7 @@ function ModelConnection({ kind, model, setModel, pending, setPending }: {
         </label>
         <label className="field">模型名称
           <div className="input-with-button"><input aria-label="模型名称" list={`available-models-${kind}`} value={model.model}
-            placeholder={model.provider === 'doubao' ? '输入模型 ID 或推理接入点 ID' : '输入服务返回的模型 ID'}
+            placeholder={/^(ep-|doubao)/i.test(model.model) ? '输入模型 ID 或推理接入点 ID' : '输入服务返回的模型 ID'}
             onChange={event => update({ model: event.target.value })}/>
             <datalist id={`available-models-${kind}`}>{models.map(id => <option value={id} key={id}/>)}</datalist>
             <button className="button" disabled={!model.baseUrl.trim()} onClick={() => void task('list', async () => {
@@ -129,20 +124,11 @@ function ModelConnection({ kind, model, setModel, pending, setPending }: {
               }
             })}>{busy === 'list' ? <Loader2 size={15} className="spin"/> : <RefreshCw size={15}/>}读取列表</button></div>
         </label>
-        {local && downloaded.length > 0 && <label className="field">LM Studio 已下载模型
-          <select aria-label="LM Studio 已下载模型" value={downloaded.includes(model.model) ? model.model : ''} onChange={event => update({ model: event.target.value })}>
-            <option value="">选择模型</option>{downloaded.map(id => <option key={id} value={id}>{id}</option>)}
-          </select>
-        </label>}
       </fieldset>
-      {vision && model.model.trim() && <p className="form-note"><CircleHelp size={15}/>Midscene 已自动选择 {adapter}，用于解析模型的界面指令和点击坐标。</p>}
       {error && <p className="error-banner" role="alert">{error}</p>}
       {reply && <div className="connection-reply" role="status"><CheckCircle2 size={16}/><span>{reply}</span></div>}
       <footer><span className="muted">API Key 使用 Windows 凭据加密保存。</span>
         <div className="model-actions">
-          {local && <button className="button" disabled={!!pending} onClick={() => void launch()}>
-            {busy === 'start' ? <Loader2 size={15} className="spin"/> : <Play size={15}/>}启动 LM Studio 模型
-          </button>}
           <button className="button" disabled={!!pending || !canTest} onClick={() => void task('test', async () => setReply(await api.testModel(model, kind)))}>
             {busy === 'test' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}测试连接
           </button>

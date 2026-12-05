@@ -12,7 +12,7 @@ try {
   const page = await app.firstWindow(); await page.getByRole('heading', { name: '测试用例', exact: true }).waitFor();
   const state = await page.evaluate(() => window.api.state()); assert(state.prompt.includes('测试工程师'));
   assert.equal(state.settings.model.model, 'minicpm-v-4.6');
-  assert.equal(state.settings.model.provider, 'local');
+  assert.equal(state.settings.model.baseUrl, 'http://localhost:1234/v1');
   assert.equal(state.settings.model.apiKey, '');
   assert.equal(state.database.config.enabled, false); assert.equal(state.database.config.password, '');
   assert.equal(state.project.cases.length, 0);

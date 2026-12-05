@@ -1,6 +1,6 @@
 {
   "name": "androider",
-  "version": "1.0.37",
+  "version": "1.0.42",
   "description": "Androider AI-powered Android automation testing studio",
   "main": "dist/main.cjs",
   "author": "Androider",
@@ -34,6 +34,7 @@
   "dependencies": {
     "@midscene/android": "1.18.2",
     "diff": "9.0.0",
+    "docx": "9.16.2",
     "lucide-react": "1.80.0",
     "mammoth": "1.11.0",
     "minio": "8.0.7",
@@ -83,6 +84,18 @@
       {
         "from": "scripts/setup-mobsf.ps1",
         "to": "security-service/scripts/setup-mobsf.ps1"
+      },
+      {
+        "from": "scripts/lm-studio",
+        "to": "lm-studio-scripts",
+        "filter": [
+          "*.ps1"
+        ]
+      },
+      {
+        "from": "scripts/code-scan-runtime",
+        "to": "code-scan-runtime",
+        "filter": ["Dockerfile*", "*.py", "*.yaml"]
       },
       {
         "from": "docs/mobsf-setup.html",

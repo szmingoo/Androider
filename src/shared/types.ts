@@ -1,6 +1,7 @@
-import type { LmStudioStartResult, ModelKind, WorkspaceModel } from './model-config';
+import type { LmStudioDeployProgress, LmStudioDeployResult, LmStudioStopResult, ModelKind, WorkspaceModel } from './model-config';
 import type { RegressionApi } from './regression';
 import type { ApkDiffApi } from './apk-diff';
+import type { CodeScanApi } from './code-scan';
 import type { StabilityLoopEvidence, StabilityLoopInput, StabilityLoopRecord } from './stability-loop';
 
 export interface TestCase { id: number; name: string; steps: string; expected: string }
@@ -117,7 +118,7 @@ export interface DatabaseConfig { host: string; port: number; database: string; 
 export interface DatabaseState { config: DatabaseConfig; connected: boolean; initialized: boolean; error?: string }
 export interface SqlResult { command: string; rowCount: number; columns: string[]; rows: Record<string, unknown>[]; truncated: boolean }
 export interface AppState { project: Project; settings: Settings; runs: Run[]; prompt: string; promptPath: string; dataPath: string; database: DatabaseState; credentialWarnings?: string[]; modelMigration?: string; serviceConnections?: ServiceConnectionsStatus }
-export interface Api extends RegressionApi, ApkDiffApi {
+export interface Api extends RegressionApi, ApkDiffApi, CodeScanApi {
   state(): Promise<AppState>;
   figmaConnection(includeToken?: boolean): Promise<FigmaConnection>;
   figmaSaveToken(token: string, verificationLink?: string): Promise<FigmaConnection>;
@@ -137,7 +138,9 @@ export interface Api extends RegressionApi, ApkDiffApi {
   saveSettings(settings: Settings): Promise<Settings>;
   testModel(config: WorkspaceModel, kind?: ModelKind): Promise<string>;
   listModels(config: WorkspaceModel, kind?: ModelKind): Promise<ModelList>;
-  startLmStudioModel(config: WorkspaceModel, kind: ModelKind): Promise<LmStudioStartResult>;
+  deployLmStudioModel(kind: ModelKind): Promise<LmStudioDeployResult>;
+  stopLmStudioModel(kind: ModelKind): Promise<LmStudioStopResult>;
+  onLmStudioDeploy(callback: (update: LmStudioDeployProgress) => void): () => void;
   savePrompt(prompt: string): Promise<string>;
   openPrompt(): Promise<void>;
   devices(): Promise<Device[]>;

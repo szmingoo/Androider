@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { safeStorage } from 'electron';
 
 const exec = promisify(execFile);
-const postgresImage = 'hub.designorder.cn/autotest/postgres:16-alpine';
+const postgresImage = 'postgres:16-alpine';
 const postgresInitMount = '/docker-entrypoint-initdb.d/001-androider.sql';
 const services = {
   postgres: { title: 'PostgreSQL', project: 'androider', compose: 'docker-compose.yml', containerPort: 5432, port: 15432, volume: 'androider-postgres16-data', destination: '/var/lib/postgresql/data', variable: 'ANDROIDER_DB_PASSWORD', secretEnv: 'POSTGRES_PASSWORD' },
@@ -168,9 +168,11 @@ export async function deployLocalService(service: LocalService, options: {
   }
 
   const labels = container.Config.Labels;
+  let needsRecreate = false;
   if (service === 'postgres' && labels?.['com.docker.compose.project'] === spec.project &&
       labels?.['com.docker.compose.service'] === 'postgres' && container.Config.Image !== postgresImage) {
-    throw new Error('现有 Androider PostgreSQL 容器使用旧镜像。请先迁移数据库，再部署 PostgreSQL 16。');
+    if (!/(?:^|[:])16(?:[-.]|$)/.test(container.Config.Image)) throw new Error('现有 Androider PostgreSQL 容器不是 PostgreSQL 16。请先备份数据并迁移后再部署。');
+    needsRecreate = true;
   }
   const volume = container.Mounts.find(mount => mount.Type === 'volume' && mount.Destination === spec.destination)?.Name;
   const bindings = Object.values(container.HostConfig.PortBindings || {}).flat();
@@ -188,6 +190,13 @@ export async function deployLocalService(service: LocalService, options: {
   const containerSecret = varValue(container.Config.Env, spec.secretEnv);
   const secrets = [...new Set([expected?.secret, options.savedSecret, previous?.volume === volume ? previous.secret : undefined, containerSecret].filter((value): value is string => Boolean(value)))];
   if (!secrets.length) throw new Error(`无法从 ${dockerName} 读取连接凭据，请手动配置连接。`);
+  if (needsRecreate) {
+    const recovery = { secret: previous?.volume === volume ? previous.secret : secrets[0], volume };
+    await remember(file, recovery);
+    await composeUp(recovery, true);
+    container = await inspect();
+    if (!container) throw new Error(`Docker 未能重建 ${dockerName}，请在 Docker Desktop 中检查部署状态。`);
+  }
   if (!container.State.Running) {
     try { await docker(['start', dockerName]); }
     catch (error) {

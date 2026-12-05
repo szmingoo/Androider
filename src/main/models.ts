@@ -1,12 +1,7 @@
 import { randomInt } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import path from 'node:path';
-import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { endpoint, parseGeneratedCases, redact } from './domain';
-import { isLocalLmStudioTarget, modelKindLabels, type LmStudioStartResult, type ModelKind, type WorkspaceModel } from '../shared/model-config';
+import { isLocalModelUrl, type ModelKind, type WorkspaceModel } from '../shared/model-config';
 import type { ModelConfig, ModelList } from '../shared/types';
 export class ModelHttpError extends Error { constructor(public status: number, public detail: string) { super(`模型服务返回 HTTP ${status}：${detail}`); } }
 
@@ -67,7 +62,9 @@ async function lmStudioCatalog(config: WorkspaceModel, timeout = 2500) {
 }
 
 export async function listModels(config: WorkspaceModel, kind?: ModelKind): Promise<ModelList> {
-  if (config.provider === 'local') {
+  // 本地/内网部署（LM Studio、Ollama、vLLM 等）先尝试 LM Studio 专用列表接口以读取已加载模型；
+  // 该接口不适用时静默回退到通用的 OpenAI 兼容 /models，保证任何兼容服务都能读取模型列表。
+  if (isLocalModelUrl(config.baseUrl)) {
     const models = await lmStudioCatalog(config).catch(() => undefined);
     if (models) {
       const ids = models.filter(model => matchesModelKind(model, kind))
@@ -81,62 +78,6 @@ export async function listModels(config: WorkspaceModel, kind?: ModelKind): Prom
   if (!Array.isArray(models)) throw new Error('服务返回的模型列表格式不受支持。');
   const ids = models.map(item => typeof item === 'string' ? item : item?.id || item?.name);
   return { ids: uniqueModelIds(ids), source: 'compatible' };
-}
-
-async function lmStudioCli(args: string[]) {
-  const homeCli = path.join(homedir(), '.lmstudio', 'bin', process.platform === 'win32' ? 'lms.exe' : 'lms');
-  try {
-    const { stdout } = await promisify(execFile)(existsSync(homeCli) ? homeCli : 'lms', args, { windowsHide: true, timeout: 15000 });
-    return stdout;
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') throw new Error('未找到 LM Studio 命令行。请安装并打开 LM Studio 后重试。');
-    throw new Error('无法启动 LM Studio 服务。请确认应用已打开、端口可用后重试。');
-  }
-}
-
-async function ensureLmStudioServer(url: URL) {
-  const port = Number(url.port || 80);
-  const status = () => lmStudioCli(['server', 'status', '--json']).then(data => JSON.parse(data) as { running?: boolean; port?: number });
-  let server = await status();
-  if (!server.running) {
-    const host = url.hostname === '[::1]' ? '::1' : '127.0.0.1';
-    try { await lmStudioCli(['server', 'start', '--port', String(port), '--bind', host]); }
-    catch (error) {
-      server = await status().catch(() => ({}));
-      if (!server.running) throw error;
-    }
-    if (!server.running) server = await status();
-  }
-  if (!server.running) throw new Error('LM Studio 服务尚未就绪，请稍后重试。');
-  if (server.port !== port) throw new Error(`LM Studio 正在使用端口 ${server.port}，请将此模型的服务地址改为该端口。`);
-}
-
-export async function startLmStudioModel(config: WorkspaceModel, kind: ModelKind): Promise<LmStudioStartResult> {
-  if (kind !== 'text' && kind !== 'vision') throw new Error('请选择有效的模型类型。');
-  if (!isLocalLmStudioTarget(config)) throw new Error('LM Studio 启动按钮只支持本机 HTTP 服务地址。');
-  const url = new URL(config.baseUrl);
-  // An already running REST server can be used even if the CLI is missing from PATH.
-  let catalog = await lmStudioCatalog(config).catch(() => undefined);
-  if (!catalog) {
-    await ensureLmStudioServer(url);
-    catalog = await lmStudioCatalog(config, 5000);
-  }
-  const compatible = catalog.filter(entry => matchesModelKind(entry, kind));
-  const models = uniqueModelIds(compatible.map(entry => entry.key));
-  const match = (entry: LmStudioModel) => entry.key === config.model || entry.loaded_instances.some(instance => instance?.id === config.model);
-  const requested = config.model ? catalog.find(match) : undefined;
-  const selected = requested && matchesModelKind(requested, kind) ? requested
-    : !config.model && compatible.length === 1 ? compatible[0] : undefined;
-  if (!selected) {
-    if (!models.length) throw new Error(`未找到已下载的${modelKindLabels[kind]}，请先在 LM Studio 下载。`);
-    return { models };
-  }
-  const loaded = uniqueModelIds(selected.loaded_instances.map(instance => instance?.id));
-  if (loaded.length) return { models, instanceId: loaded.includes(config.model) ? config.model : loaded[0] };
-  if (!selected.key) throw new Error('无法识别所选模型的 LM Studio 标识。');
-  const result = await modelRequest(lmStudioOrigin(config), '/api/v1/models/load', { model: selected.key }, AbortSignal.timeout(180000));
-  if (result.status !== 'loaded' || typeof result.instance_id !== 'string' || !result.instance_id.trim()) throw new Error('LM Studio 尚未确认模型加载成功。');
-  return { models, instanceId: result.instance_id };
 }
 
 export async function testModelConnection(config: ModelConfig, kind: ModelKind = 'vision') {

@@ -22,6 +22,11 @@ import { ServiceConnections } from './service-connections';
 import { VisualComparisons } from './visual-comparison';
 import { deployLocalService, localMobsfUrl, localMinioUrl, type LocalService } from './local-services';
 import { MinioConfiguration, minioStorage } from './minio-config';
+import { CodeScans } from './code-scans';
+import { dockerContexts, normalizeOcrSettings } from './code-scan-docker';
+import { codeScanDocument } from './code-scan-export';
+import { gitLabUrl } from './gitlab';
+import { codeScanLabels, codeScanSourceUrl } from '../shared/code-scan';
 import { Regressions } from './regression';
 import { ApkDiff } from './apk-diff';
 import type { ApkDiffInput } from '../shared/apk-diff';
@@ -31,8 +36,9 @@ import { listMumuInstances, setMumuPower } from './mumu-ports';
 import { restoreTestLabForwarding } from './testlab-connection';
 import { retainedRuns, cleanOldReports } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
-import { generateCases, listModels, startLmStudioModel, testModelConnection } from './models';
-import type { ModelKind, WorkspaceModel } from '../shared/model-config';
+import { generateCases, listModels, testModelConnection } from './models';
+import { deployLmStudioModel, stopLmStudioModel } from './lm-studio-deploy';
+import type { LmStudioDeployProgress, ModelKind, WorkspaceModel } from '../shared/model-config';
 import { readRequirement } from './documents';
 import { prepareRuntimeProfile } from './profile';
 import { legacyDataDirectory, legacyDataOverride, migrateLegacyProfile } from './legacy';
@@ -56,6 +62,7 @@ let serviceConnections: ServiceConnections;
 let visualComparisons: VisualComparisons;
 let minioConfiguration: MinioConfiguration;
 let regressions: Regressions;
+let codeScans: CodeScans;
 let generation: AbortController | undefined;
 let closing = false;
 const deploying = new Set<LocalService>();
@@ -88,7 +95,7 @@ function handle(name: string, fn: (...args: any[]) => any) {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('请求来源无效。');
     try { return await fn(...args); }
     catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, store.settings.textModel?.apiKey,
-      database.config.password, securityConfiguration?.value.apiKey, figmaConfiguration?.token].filter((key): key is string => Boolean(key)))); }
+      database.config.password, securityConfiguration?.value.apiKey, figmaConfiguration?.token, codeScans?.gitlab.reveal()].filter((key): key is string => Boolean(key)))); }
   });
 }
 function assertDevice(id: string) {
@@ -209,6 +216,42 @@ function buildDesignProvider(link: string): import('./visual-comparison').Design
 }
 
 function registerIpc() {
+  handle('gitlab:state', () => codeScans.gitlab.state());
+  handle('gitlab:save', input => codeScans.gitlab.save(input));
+  handle('gitlab:test', input => codeScans.gitlab.test(input));
+  handle('gitlab:token', () => codeScans.gitlab.reveal());
+  handle('gitlab:clear', () => codeScans.gitlab.clearToken());
+  handle('ocr:state', () => codeScans.ocr.state());
+  handle('ocr:save', input => codeScans.ocr.save(input));
+  handle('ocr:test', input => codeScans.testOcr(normalizeOcrSettings(input)));
+  handle('ocr:contexts', dockerContexts);
+  handle('ocr:deploy', input => codeScans.deployOcr(normalizeOcrSettings(input)));
+  handle('code-scan:environment', () => codeScans.environment());
+  handle('code-scan:list', kind => codeScans.list(kind));
+  handle('code-scan:create', input => codeScans.create(input));
+  handle('code-scan:start', id => codeScans.start(id));
+  handle('code-scan:stop', id => codeScans.stop(id));
+  handle('code-scan:cleanup', id => codeScans.retryCleanup(id));
+  handle('code-scan:delete', id => codeScans.delete(id));
+  handle('code-scan:report', id => codeScans.report(id).report);
+  handle('code-scan:open-target', id => shell.openExternal(gitLabUrl(codeScans.target(id)).href));
+  handle('code-scan:open-finding', (id, index) => {
+    const { row, report } = codeScans.report(id);
+    const finding = Number.isSafeInteger(index) ? report.findings[index] : undefined;
+    const source = finding && codeScanSourceUrl(row, finding);
+    if (!source) throw new Error('这条发现没有可查看的源码位置。');
+    return shell.openExternal(gitLabUrl(source).href);
+  });
+  handle('code-scan:export', async id => {
+    const { row, report } = codeScans.report(id);
+    const selection = await dialog.showSaveDialog(win, {
+      title: '下载代码扫描报告', defaultPath: `${codeScanLabels[row.input.kind]}-${row.id.slice(0, 8)}.docx`,
+      filters: [{ name: 'Word 文档', extensions: ['docx'] }]
+    });
+    if (selection.canceled || !selection.filePath) return null;
+    await fs.promises.writeFile(selection.filePath, await codeScanDocument(row, report));
+    return selection.filePath;
+  });
   handle('apk-diff:state', () => apkDiff.state());
   handle('apk-diff:pick', async (input: ApkDiffInput) => {
     if (!['baseline', 'target', 'baselineMapping', 'targetMapping'].includes(input)) throw new Error('无法识别 APK 对比文件类型。');
@@ -390,7 +433,32 @@ function registerIpc() {
   handle('settings:save', (settings: Settings) => store.saveSettings(settings));
   handle('models:list', (config: WorkspaceModel, kind?: ModelKind) => listModels(validateModelConfig(config), kind));
   handle('models:test', (config: WorkspaceModel, kind?: ModelKind) => testModelConnection(validateModelConfig(config), kind));
-  handle('models:lm-studio-start', (config: WorkspaceModel, kind: ModelKind) => startLmStudioModel(validateModelConfig(config), kind));
+  handle('models:lm-studio-deploy', async (kind: ModelKind) => {
+    if (kind !== 'vision' && kind !== 'text') throw new Error('模型类型无效。');
+    const notify = (message: string, state: LmStudioDeployProgress['state'] = 'running') =>
+      win.webContents.send('models:lm-studio-deploy', { kind, message, state } satisfies LmStudioDeployProgress);
+    try {
+      const result = await deployLmStudioModel(kind, message => notify(message));
+      notify(`${result.model} 已部署并加载，模型信息已自动填写。`, 'done');
+      return result;
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error');
+      throw error;
+    }
+  });
+  handle('models:lm-studio-stop', async (kind: ModelKind) => {
+    if (kind !== 'vision' && kind !== 'text') throw new Error('模型类型无效。');
+    const notify = (message: string, state: LmStudioDeployProgress['state'] = 'running') =>
+      win.webContents.send('models:lm-studio-deploy', { kind, message, state } satisfies LmStudioDeployProgress);
+    try {
+      const result = await stopLmStudioModel(kind, message => notify(message));
+      notify(result.message, result.stopped ? 'done' : 'running');
+      return result;
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error');
+      throw error;
+    }
+  });
   handle('prompt:save', prompt => {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('提示词不能为空，且不能超过 10 万字符。');
     atomicWrite(store.promptPath, prompt); return store.promptPath;
@@ -688,6 +756,8 @@ else {
       store.pendingRunIds = store.pendingRunIds.filter(id => id !== run.id); store.save();
     });
     minioConfiguration = new MinioConfiguration(store.dataPath);
+    const codeScanRuntime = app.isPackaged ? path.join(process.resourcesPath, 'code-scan-runtime') : path.join(__dirname, '..', 'scripts', 'code-scan-runtime');
+    codeScans = new CodeScans(store.dataPath, codeScanRuntime, () => store.settings.textModel);
     regressions = new Regressions(store.dataPath, {
       adbPath, workerPath: path.join(__dirname, 'worker.cjs'),
       storage: () => minioConfiguration.current(), settings: () => store.settings,
@@ -712,6 +782,7 @@ else {
       } finally { signal.removeEventListener('abort', abort); }
     });
     registerIpc();
+    void codeScans.reconcile();
     void regressions.reconcile().catch(() => undefined);
     void serviceConnections.refreshQuietly();
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -733,6 +804,7 @@ else {
         regressions.close(),
         stabilityLoops.stop(),
         apkDiff.close(),
+        codeScans.close(),
         stabilityRunner.stopActive(),
         securityId ? securityScanner.cancel(securityId) : undefined,
         stopFallbackAdbServer()
@@ -743,6 +815,6 @@ else {
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Androider 启动失败', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { void apkDiff.close(); performanceMonitor?.stopActive(); securityScanner?.close(); void regressions?.close(); void stabilityLoops?.stop(); });
+  app.on('before-quit', () => { void apkDiff.close(); performanceMonitor?.stopActive(); securityScanner?.close(); void regressions?.close(); void stabilityLoops?.stop(); void codeScans?.close(); });
   app.on('will-quit', () => { void stopFallbackAdbServer(); });
 }

@@ -1,7 +1,7 @@
 name: androider
 services:
   postgres:
-    image: hub.designorder.cn/autotest/postgres:16-alpine
+    image: postgres:16-alpine
     container_name: androider-postgres
     restart: unless-stopped
     ports:

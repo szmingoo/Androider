@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const directory = path.join(process.cwd(), '.test-data', `provider-infer-${Date.now()}`);
+fs.mkdirSync(directory, { recursive: true });
+const bundle = path.join(directory, 'model-config.mjs');
+await build({ entryPoints: ['src/shared/model-config.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm' });
+const { isLocalModelUrl, midsceneModelFamily } = await import(pathToFileURL(bundle).href);
+
+test('isLocalModelUrl 识别所有本地与内网部署地址', () => {
+  const local = [
+    'http://localhost:1234/v1', 'http://127.0.0.1:11434/v1', 'http://[::1]:8080/v1',
+    'http://0.0.0.0:1234/v1', 'http://host.docker.internal:1234/v1',
+    'http://192.168.31.147:1234/v1', 'http://10.0.0.8:1234/v1',
+    'http://172.16.5.2:1234/v1', 'http://172.31.255.1:1234/v1', 'http://169.254.1.2:1234/v1'
+  ];
+  for (const url of local) assert.equal(isLocalModelUrl(url), true, `应识别为本地地址: ${url}`);
+});
+
+test('isLocalModelUrl 不把公网云模型地址误判为本地', () => {
+  const cloud = ['https://api.deepseek.com', 'https://api.openai.com/v1', 'http://172.32.0.1:1234/v1', 'http://11.0.0.1:1234/v1'];
+  for (const url of cloud) assert.equal(isLocalModelUrl(url), false, `应识别为非本地地址: ${url}`);
+  assert.equal(isLocalModelUrl('not-a-url'), false);
+});
+
+test('midsceneModelFamily 按模型名推断豆包接入点，不依赖厂商字段', () => {
+  assert.equal(midsceneModelFamily({ baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: 'ep-20241201123456', apiKey: '' }), 'doubao-seed');
+  assert.equal(midsceneModelFamily({ baseUrl: 'https://any-proxy.example.com/v1', model: 'doubao-seed-1-6', apiKey: '' }), 'doubao-seed');
+});
+
+test('midsceneModelFamily 按模型名推断主流模型族，任意部署工具均生效', () => {
+  const cases = [
+    ['qwen3-vl-8b-instruct', 'qwen3-vl'],
+    ['qwen2.5-vl-7b', 'qwen2.5-vl'],
+    ['glm-4.6v-flash', 'glm-v'],
+    ['deepseek-chat', 'deepseek'],
+    ['gpt-4.1-mini', 'undefined']
+  ];
+  for (const [model, expected] of cases) {
+    const got = midsceneModelFamily({ baseUrl: 'http://localhost:11434/v1', model, apiKey: '' });
+    assert.equal(got ?? 'undefined', expected, `${model} 的适配器推断不正确`);
+  }
+});

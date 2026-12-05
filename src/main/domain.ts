@@ -1,9 +1,9 @@
 import type { Project, Settings, TestCase } from '../shared/types';
-import { inferModelProvider, modelProviders, type WorkspaceModel } from '../shared/model-config';
+import { modelProviders, type WorkspaceModel } from '../shared/model-config';
 import { MODEL_FAMILY_VALUES } from '@midscene/shared/env';
 
 export const defaultSettings: Settings = {
-  model: { provider: 'local', baseUrl: modelProviders.local.baseUrl, model: modelProviders.local.model, apiKey: '' },
+  model: { baseUrl: modelProviders.local.baseUrl, model: modelProviders.local.model, apiKey: '' },
   caseTimeout: 300, continueOnFailure: true, packageName: '', maxConcurrency: 4
 };
 export const emptyProject: Project = { name: '我的测试项目', requirementName: '', requirement: '', cases: [], nextCaseId: 1 };
@@ -38,10 +38,10 @@ export function validateModelConfig(value: WorkspaceModel): WorkspaceModel {
   if (!value || typeof value !== 'object' || typeof value.baseUrl !== 'string') throw new Error('模型配置无效。');
   endpoint(value.baseUrl, '/models');
   const baseUrl = value.baseUrl.trim().replace(/\/$/, '').replace(/\/chat\/completions$/, '');
-  const provider = Object.hasOwn(modelProviders, value.provider) ? value.provider : inferModelProvider(baseUrl);
   const acceptedFamilies = new Set<string>(['minicpm-v', ...MODEL_FAMILY_VALUES]);
   const legacyFamily = value.legacyFamily && acceptedFamilies.has(value.legacyFamily) ? value.legacyFamily : undefined;
-  return { provider, baseUrl, model: String(value.model || '').trim(), apiKey: String(value.apiKey || '').trim(), ...(legacyFamily ? { legacyFamily } : {}) };
+  // 不再持久化厂商：一切按地址 / 模型名在读取时自动推断。忽略旧配置里残留的 provider 字段。
+  return { baseUrl, model: String(value.model || '').trim(), apiKey: String(value.apiKey || '').trim(), ...(legacyFamily ? { legacyFamily } : {}) };
 }
 export function validateSettings(input: Settings): Settings {
   if (!Number.isFinite(input.caseTimeout) || input.caseTimeout < 30 || input.caseTimeout > 3600) throw new Error('单条用例超时须为 30–3600 秒。');

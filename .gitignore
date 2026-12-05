@@ -12,3 +12,4 @@ test-results/
 *.log
 Androider-data/
 .env
+.workbuddy/
