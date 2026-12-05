@@ -41,7 +41,7 @@ const settingsNavigation = [
   { id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone },
   { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database },
   { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma-config', label: 'Figma 连接配置', icon: PlugZap },
-  { id: 'gitlab-config', label: 'GitLab 配置', icon: GitBranch }, { id: 'ocr-config', label: 'OCR 配置', icon: Container }
+  { id: 'gitlab-config', label: 'GitLab 配置', icon: GitBranch }, { id: 'ocr-config', label: '扫描服务配置', icon: Container }
 ] as const;
 const workspaceLabels = { cases: '测试用例', regression: '录制回放', 'apk-diff': '版本差异', visual: '页面对比', installation: '安装升级',
   security: '安全扫描', exploration: '探索测试', 'stability-loop': '稳定性测试', performance: '性能监控' } as const;

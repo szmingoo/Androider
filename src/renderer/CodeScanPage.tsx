@@ -72,7 +72,7 @@ export function CodeScanPage({ kind, configureGitLab, configureOcr, configureMod
   return <>
     <div className="page-heading"><div><h1>{label}</h1></div><div className="button-group">
       <button className="button" onClick={configureGitLab}>GitLab 配置</button>
-      {review && <button className="button" onClick={configureOcr}>OCR 配置</button>}
+      {review && <button className="button" onClick={configureOcr}>扫描服务配置</button>}
       <button className="button primary" onClick={() => setCreating(true)}><Plus size={16}/>{newLabel}</button>
     </div></div>
     {issue && <div className="error-banner code-scan-status" role="status"><span>{issue}</span>

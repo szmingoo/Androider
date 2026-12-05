@@ -189,7 +189,9 @@ def main():
         threading.Thread(target=watch_worker, daemon=True).start()
     try:
         deadline = time.monotonic() + int(os.environ["REVIEW_TIMEOUT"]) - 10
-        with tempfile.TemporaryDirectory(prefix="scan-", dir="/work") as work:
+        # 每次检查在 HTTP 服务注入的独占任务目录中拉取代码；正常退出由 TemporaryDirectory
+        # 清理，异常退出由服务层按任务 id 兜底删除，绝不影响其他任务的代码。
+        with tempfile.TemporaryDirectory(prefix="scan-", dir=os.environ.get("SCAN_WORK_DIR", "/work")) as work:
             report = run(Path(work), deadline)
         publish({"result": report})
         return 0

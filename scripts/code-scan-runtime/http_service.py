@@ -13,6 +13,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -27,6 +28,32 @@ EVENT_PREFIX = "AUTOTEST_CODE_REVIEW "
 SAFE_ENV_KEY = re.compile(r"^(REVIEW_[A-Z0-9_]+|SCAN_[A-Z0-9_]+)$")
 TASK_ID = re.compile(r"^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$")
 KINDS = {"review": "/app/run_review.py", "security": "/app/run_scan.py", "performance": "/app/run_scan.py"}
+# 每个任务在独占工作目录中拉取代码；任务结束（完成/失败/取消/超时/服务重启）后按任务 id 清理，
+# 保证三种检查都清理、且只清理各自拉下来的代码，绝不触碰其他任务或 /work 之外的路径。
+WORK_ROOT = "/work"
+
+
+def task_dir(task_id):
+    return os.path.join(WORK_ROOT, "task-" + task_id)
+
+
+def purge_task(task_id):
+    """Remove only this task's own checkout directory, never a shared or parent path."""
+    if not TASK_ID.fullmatch(task_id):
+        return
+    shutil.rmtree(task_dir(task_id), ignore_errors=True)
+
+
+def purge_orphans(active_ids):
+    """On startup, remove leftover task directories from tasks that no longer run."""
+    try:
+        entries = os.listdir(WORK_ROOT)
+    except OSError:
+        return
+    for name in entries:
+        match = re.fullmatch(r"task-([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})", name)
+        if match and match.group(1) not in active_ids:
+            shutil.rmtree(os.path.join(WORK_ROOT, name), ignore_errors=True)
 
 _tasks = {}
 _lock = threading.Lock()
@@ -90,8 +117,16 @@ def collect(proc, events):
 
 
 def execute(task_id, kind, env):
+    if not TASK_ID.fullmatch(task_id):
+        return {"error": "无效的任务编号。"}
+    directory = task_dir(task_id)
+    shutil.rmtree(directory, ignore_errors=True)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    child = dict(env)
+    # 服务端强制注入，忽略客户端可能伪造的同名变量，避免代码被拉到任意路径。
+    child["SCAN_WORK_DIR"] = directory
     proc = subprocess.Popen(
-        [sys.executable, KINDS[kind]], cwd="/app", env=env,
+        [sys.executable, KINDS[kind]], cwd="/app", env=child,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         text=True, bufsize=1,
     )
@@ -101,19 +136,22 @@ def execute(task_id, kind, env):
     reader = threading.Thread(target=collect, args=(proc, events), daemon=True)
     reader.start()
     try:
-        proc.wait(timeout=TASK_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        return {"error": "扫描服务任务超时。"}
+        try:
+            proc.wait(timeout=TASK_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            return {"error": "扫描服务任务超时。"}
+        reader.join(timeout=3)
+        for event in reversed(events[:]):
+            if event.get("result") or event.get("error"):
+                return {"result": event["result"]} if event.get("result") else {"error": event["error"]}
+        return {"error": "扫描任务未返回报告（退出码 %s）。" % proc.returncode}
     finally:
         with _lock:
             _tasks.pop(task_id, None)
-    reader.join(timeout=3)
-    for event in reversed(events[:]):
-        if event.get("result") or event.get("error"):
-            return {"result": event["result"]} if event.get("result") else {"error": event["error"]}
-    return {"error": "扫描任务未返回报告（退出码 %s）。" % proc.returncode}
+        # 无论完成/失败/取消/超时，都只清理本任务独占的目录。
+        purge_task(task_id)
 
 
 def cancel(task_id):
@@ -178,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # 服务启动时清掉上次异常退出遗留的任务目录；当前没有活动任务，空集合即全部清理。
+    purge_orphans(set())
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
     sys.stderr.write("[scan-service] listening on 0.0.0.0:%d\n" % PORT)

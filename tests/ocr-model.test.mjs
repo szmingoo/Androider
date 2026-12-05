@@ -48,36 +48,35 @@ test('未配置文本模型时明确报错', () => {
   assert.throws(() => dockerModel({ baseUrl: '', model: '', apiKey: '' }, base), /文本模型/);
 });
 
-test('扫描服务配置校验部署位置、Docker Context、SSH、镜像与 HTTP 服务', () => {
-  assert.equal(normalizeOcrSettings({ ...base, image: '  androider-ocr:1.14.6  ' }).image, 'androider-ocr:1.14.6');
-  assert.throws(() => normalizeOcrSettings({ ...base, location: 'bad' }), /部署位置/);
-  assert.throws(() => normalizeOcrSettings({ ...base, location: 'remote' }), /Docker Context|SSH/);
-  assert.throws(() => normalizeOcrSettings({ ...base, location: 'remote', context: 'x', sshHost: 'ssh://u@h' }), /Docker Context|SSH/);
-  assert.throws(() => normalizeOcrSettings({ ...base, location: 'remote', sshHost: 'bad' }), /SSH/);
-  assert.throws(() => normalizeOcrSettings({ ...base, image: 'bad image!' }), /镜像/);
+test('旧 local/remote 配置一律迁移到 HTTP 服务模式，丢弃 Docker/SSH 字段', () => {
+  const fromLocal = normalizeOcrSettings({ ...base, location: 'local', image: 'my-ocr:1', sshKeyPath: 'C:/keys/id_rsa' });
+  assert.equal(fromLocal.location, 'service');
+  assert.equal(fromLocal.image, '');
+  assert.equal(fromLocal.sshKeyPath, '');
+  const fromRemote = normalizeOcrSettings({ ...base, location: 'remote', context: 'x', sshHost: 'ssh://u@h',
+    serviceUrl: ' http://192.168.53.1:8090/ ', serviceToken: 'my-token' });
+  assert.equal(fromRemote.location, 'service');
+  assert.equal(fromRemote.context, '');
+  assert.equal(fromRemote.sshHost, '');
+  assert.equal(fromRemote.serviceUrl, 'http://192.168.53.1:8090');
+  assert.equal(fromRemote.serviceToken, 'my-token');
+  // 无 location 的旧配置也不会报错，迁移为空地址的 HTTP 模式。
+  const noLocation = normalizeOcrSettings({ serviceUrl: '', serviceToken: '' });
+  assert.equal(noLocation.location, 'service');
+  assert.equal(noLocation.serviceUrl, '');
 });
 
-test('HTTP 服务模式校验地址与令牌，且不保留 Docker/SSH 字段', () => {
-  const service = normalizeOcrSettings({
-    ...base, location: 'service', serviceUrl: ' http://192.168.53.1:8090/ ', serviceToken: 'my-token',
-    sshHost: 'ssh://u@h', sshKeyPath: 'C:/keys/id_rsa'
-  });
-  assert.equal(service.serviceUrl, 'http://192.168.53.1:8090');
-  assert.equal(service.serviceToken, 'my-token');
-  assert.equal(service.sshHost, '');
-  assert.equal(service.sshKeyPath, '');
-  assert.throws(() => normalizeOcrSettings({ ...base, location: 'service' }), /HTTP 服务地址/);
+test('HTTP 服务地址与令牌校验', () => {
+  assert.doesNotThrow(() => normalizeOcrSettings({ ...base, location: 'service' }));
   assert.throws(() => normalizeOcrSettings({ ...base, location: 'service', serviceUrl: 'ssh://host' }), /HTTP 服务地址/);
   assert.throws(() => normalizeOcrSettings({ ...base, location: 'service', serviceUrl: 'http://host:99999' }), /HTTP 服务地址|端口/);
   assert.throws(() => normalizeOcrSettings({ ...base, location: 'service', serviceUrl: 'http://host:8090', serviceToken: 'has space' }), /令牌/);
 });
 
-test('SSH 私钥路径仅在非本地场景保留，旧配置缺字段可兼容', () => {
-  const remote = normalizeOcrSettings({ ...base, location: 'remote', sshHost: 'ssh://u@host', sshKeyPath: 'C:/keys/androider-ocr-key' });
-  assert.equal(remote.sshKeyPath, 'C:/keys/androider-ocr-key');
-  assert.equal(normalizeOcrSettings({ ...base, sshKeyPath: 'C:/keys/id_rsa' }).sshKeyPath, '');
+test('旧配置缺字段可兼容，读写均为 HTTP 服务模式', () => {
   const legacy = new OcrConfiguration(directory).state();
-  assert.equal(typeof legacy.sshKeyPath, 'string');
+  assert.equal(legacy.location, 'service');
+  assert.equal(legacy.sshKeyPath, '');
   assert.equal(legacy.serviceUrl, '');
   assert.equal(legacy.serviceToken, '');
 });
@@ -91,13 +90,34 @@ test('Docker/SSH 失败给出可操作的中文提示', () => {
   assert.equal(describeDockerFailure('some unrelated failure'), '');
 });
 
-test('OCR 配置保存往返不含模型字段', () => {
+test('扫描服务三种检查在独占任务目录运行，结束与重启都会各自清理', () => {
+  const runtime = path.join(process.cwd(), 'scripts', 'code-scan-runtime');
+  const service = fs.readFileSync(path.join(runtime, 'http_service.py'), 'utf8');
+  const review = fs.readFileSync(path.join(runtime, 'run_review.py'), 'utf8');
+  const scan = fs.readFileSync(path.join(runtime, 'run_scan.py'), 'utf8');
+  // 服务为每个任务建独占目录并强制注入，三种检查都指向它。
+  assert.match(service, /task_dir\s*\(task_id\)/);
+  assert.match(service, /child\["SCAN_WORK_DIR"\]\s*=\s*directory/);
+  assert.match(service, /purge_task\(task_id\)/);
+  assert.match(service, /purge_orphans\(set\(\)\)/);
+  assert.match(review, /SCAN_WORK_DIR/);
+  assert.match(scan, /SCAN_WORK_DIR/);
+  // 三种检查都经过同一个 execute 分发，结束路径统一清理。
+  assert.match(service, /"review":\s*"\/app\/run_review\.py"/);
+  assert.match(service, /"security":\s*"\/app\/run_scan\.py"/);
+  assert.match(service, /"performance":\s*"\/app\/run_scan\.py"/);
+});
+
+test('扫描服务配置保存往返不含模型字段，且固定 HTTP 模式', () => {
   const config = new OcrConfiguration(directory);
-  const input = { ...base, location: 'remote', sshHost: 'ssh://17742@192.168.31.147', image: 'my-ocr:1' };
+  const input = { ...base, location: 'remote', sshHost: 'ssh://17742@192.168.31.147', image: 'my-ocr:1',
+    serviceUrl: 'http://127.0.0.1:8090', serviceToken: 'tok' };
   const saved = config.save(input);
-  assert.deepEqual(saved, { location: 'remote', context: '', sshHost: input.sshHost, image: 'my-ocr:1', sshKeyPath: '', serviceUrl: '', serviceToken: '' });
+  assert.deepEqual(saved, { location: 'service', context: '', sshHost: '', image: '', sshKeyPath: '',
+    serviceUrl: 'http://127.0.0.1:8090', serviceToken: 'tok' });
   const raw = JSON.parse(fs.readFileSync(path.join(directory, 'ocr.json'), 'utf8'));
   assert.equal('modelBaseUrl' in raw, false);
   assert.equal('modelKey' in raw, false);
+  assert.equal(raw.location, 'service');
   assert.deepEqual(new OcrConfiguration(directory).state(), saved);
 });

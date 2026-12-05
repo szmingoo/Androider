@@ -365,7 +365,9 @@ def main() -> int:
         threading.Thread(target=watch_worker, daemon=True).start()
     try:
         deadline = time.monotonic() + int(os.environ.get("REVIEW_TIMEOUT", "1800")) - 15
-        with tempfile.TemporaryDirectory(prefix="review-", dir="/work") as work:
+        # 每次审查在 HTTP 服务注入的独占任务目录中拉取代码；正常退出由 TemporaryDirectory
+        # 清理，异常退出由服务层按任务 id 兜底删除，绝不影响其他任务的代码。
+        with tempfile.TemporaryDirectory(prefix="review-", dir=os.environ.get("SCAN_WORK_DIR", "/work")) as work:
             report = run(Path(work), deadline)
         if report["status"] == "failed":
             message = ("模型请求超时，本次未能完成审查" if "timeout" in report["review_failure_reasons"]

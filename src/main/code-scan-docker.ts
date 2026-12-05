@@ -16,6 +16,8 @@ const serviceImage = 'androider-scan-service:1';
 const serviceContainer = 'androider-scan-service';
 const servicePort = 8090;
 const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', sshKeyPath: '', serviceUrl: '', serviceToken: '' };
+// 扫描服务固定为 HTTP 模式；本机 Docker 常量仍需 local 位置用于镜像构建。
+const serviceBlank: OcrSettings = { ...blank, location: 'service' };
 export const codeScanTimeout = 600;
 export const localDocker = { ...blank };
 
@@ -28,51 +30,33 @@ function modelUrl(input: string) {
 }
 
 export function normalizeOcrSettings(input: OcrSettings): OcrSettings {
-  if (!input || !['local', 'remote', 'service'].includes(input.location)) throw new Error('请选择扫描服务的部署位置。');
-  for (const key of ['context', 'sshHost', 'image'] as const) {
-    if (typeof input[key] !== 'string' || input[key].length > 1024 || /[\r\n\0]/.test(input[key])) throw new Error('扫描服务配置格式无效。');
-  }
-  // Older saved configs have no sshKeyPath/serviceUrl/serviceToken; treat missing values as empty.
+  // 固定 HTTP 模式。旧的 local/remote 配置（可能没有 serviceUrl）平滑迁移，不因旧字段报错。
+  if (!input || typeof input !== 'object') throw new Error('扫描服务配置无效。');
   const text = (key: 'sshKeyPath' | 'serviceUrl' | 'serviceToken') =>
     typeof input[key] === 'string' && !/[\r\n\0]/.test(input[key]) && input[key].length <= 2048 ? input[key].trim() : '';
-  const remote = input.location === 'remote';
-  const service = input.location === 'service';
-  const context = remote ? input.context.trim() : '';
-  const sshHost = remote ? input.sshHost.trim() : '';
-  const image = input.image.trim();
-  const sshKeyPath = remote ? text('sshKeyPath') : '';
-  const serviceUrl = service ? text('serviceUrl').replace(/\/+$/, '') : '';
-  const serviceToken = service ? text('serviceToken') : '';
-  if (remote && Boolean(context) === Boolean(sshHost)) throw new Error('请填写一个 Docker Context 或 SSH 地址。');
-  if (context && !/^[\w][\w.-]{0,127}$/.test(context)) throw new Error('Docker Context 名称无效。');
-  if (sshHost && !/^ssh:\/\/[a-z\d_.-]+@(?:[a-z\d][a-z\d.-]*|\[[a-f\d:]+\])(?::[1-9]\d{0,4})?$/i.test(sshHost)) {
-    throw new Error('SSH 地址格式为 ssh://用户名@服务器，可包含端口。');
-  }
-  const remoteSshPort = /:(\d+)$/.exec(sshHost)?.[1];
-  if (remoteSshPort && Number(remoteSshPort) > 65535) throw new Error('SSH 端口无效。');
-  if (image && !/^[a-z\d][a-z\d._/:@-]{0,254}$/i.test(image)) throw new Error('Docker 镜像名称无效。');
-  if (sshKeyPath && !/^[A-Za-z]:[\\/][^\r\n\0]{1,1000}$|^[^\r\n\0]{1,1000}$/.test(sshKeyPath)) throw new Error('SSH 私钥路径无效。');
-  if (service) {
-    if (!serviceUrl || !/^https?:\/\/[a-z\d][a-z\d.-]*(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(serviceUrl) || serviceUrl.includes('@')) {
+  const serviceUrl = text('serviceUrl').replace(/\/+$/, '');
+  const serviceToken = text('serviceToken');
+  if (serviceUrl) {
+    if (!/^https?:\/\/[a-z\d][a-z\d.-]*(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(serviceUrl) || serviceUrl.includes('@')) {
       throw new Error('HTTP 服务地址格式为 http://服务器:端口，例如 http://192.168.53.1:8090。');
     }
     const port = Number(/:(\d{1,5})(?:\/|$)/.exec(serviceUrl)?.[1] || (/^https:/.test(serviceUrl) ? 443 : 80));
     if (!port || port > 65535) throw new Error('HTTP 服务端口无效。');
-    if (/\s/.test(serviceToken)) throw new Error('HTTP 服务令牌不能包含空白字符。');
   }
-  return { location: input.location, context, sshHost, image, sshKeyPath, serviceUrl, serviceToken };
+  if (/\s/.test(serviceToken)) throw new Error('HTTP 服务令牌不能包含空白字符。');
+  return { ...serviceBlank, serviceUrl, serviceToken };
 }
 
 export class OcrConfiguration {
   private file: string;
-  private value = blank;
+  private value = serviceBlank;
 
   constructor(directory: string) {
     this.file = path.join(directory, 'ocr.json');
     try {
       const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.value = normalizeOcrSettings(data);
-    } catch { /* The local engine is the default for a new workspace. */ }
+    } catch { /* HTTP scan service is the default for a new workspace. */ }
   }
 
   state(): OcrSettings { return { ...this.value }; }
