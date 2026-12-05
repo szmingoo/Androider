@@ -5,7 +5,7 @@ services:
     container_name: androider-mobsf
     restart: unless-stopped
     ports:
-      - "127.0.0.1:18000:8000"
+      - "0.0.0.0:18000:8000"
     environment:
       MOBSF_API_KEY: ${ANDROIDER_MOBSF_API_KEY:?Run scripts/setup-mobsf.ps1 first}
       MOBSF_ASYNC_ANALYSIS: "0"

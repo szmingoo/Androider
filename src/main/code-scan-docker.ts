@@ -1,10 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { safeStorage } from 'electron';
 import { atomicWrite } from './atomic-write';
-import { decryptCredential } from './credentials';
 import type { CodeScanKind, OcrSettings } from '../shared/code-scan';
 import type { WorkspaceModel } from '../shared/model-config';
 
@@ -12,7 +11,7 @@ const exec = promisify(execFile);
 const localEngine = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock';
 const ocrImage = 'androider-ocr:1.14.6';
 const staticImage = 'androider-code-scan:1';
-const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', modelBaseUrl: '', modelName: '', modelKey: '' };
+const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', sshKeyPath: '' };
 export const codeScanTimeout = 600;
 export const localDocker = { ...blank };
 
@@ -26,18 +25,16 @@ function modelUrl(input: string) {
 
 export function normalizeOcrSettings(input: OcrSettings): OcrSettings {
   if (!input || !['local', 'remote'].includes(input.location)) throw new Error('请选择 OCR 的部署位置。');
-  for (const key of ['context', 'sshHost', 'image', 'modelBaseUrl', 'modelName', 'modelKey'] as const) {
+  for (const key of ['context', 'sshHost', 'image'] as const) {
     if (typeof input[key] !== 'string' || input[key].length > 1024 || /[\r\n\0]/.test(input[key])) throw new Error('OCR 配置格式无效。');
   }
+  // Older saved configs have no sshKeyPath; treat a missing value as empty instead of rejecting the whole config.
+  const rawKey = typeof input.sshKeyPath === 'string' && !/[\r\n\0]/.test(input.sshKeyPath) && input.sshKeyPath.length <= 1024 ? input.sshKeyPath : '';
   const remote = input.location === 'remote';
   const context = remote ? input.context.trim() : '';
   const sshHost = remote ? input.sshHost.trim() : '';
   const image = input.image.trim();
-  const modelBaseUrl = input.modelBaseUrl.trim();
-  const modelName = input.modelName.trim();
-  const modelKey = input.modelKey;
-  if (modelBaseUrl) modelUrl(modelBaseUrl);
-  if (modelName.length > 256 || modelKey.length > 1024) throw new Error('OCR 模型配置格式无效。');
+  const sshKeyPath = remote ? rawKey.trim() : '';
   if (remote && Boolean(context) === Boolean(sshHost)) throw new Error('请填写一个 Docker Context 或 SSH 地址。');
   if (context && !/^[\w][\w.-]{0,127}$/.test(context)) throw new Error('Docker Context 名称无效。');
   if (sshHost && !/^ssh:\/\/[a-z\d_.-]+@(?:[a-z\d][a-z\d.-]*|\[[a-f\d:]+\])(?::[1-9]\d{0,4})?$/i.test(sshHost)) {
@@ -46,59 +43,73 @@ export function normalizeOcrSettings(input: OcrSettings): OcrSettings {
   const remoteSshPort = /:(\d+)$/.exec(sshHost)?.[1];
   if (remoteSshPort && Number(remoteSshPort) > 65535) throw new Error('SSH 端口无效。');
   if (image && !/^[a-z\d][a-z\d._/:@-]{0,254}$/i.test(image)) throw new Error('Docker 镜像名称无效。');
-  return { location: input.location, context, sshHost, image, modelBaseUrl, modelName, modelKey };
+  if (sshKeyPath && !/^[A-Za-z]:[\\/][^\r\n\0]{1,1000}$|^[^\r\n\0]{1,1000}$/.test(sshKeyPath)) throw new Error('SSH 私钥路径无效。');
+  return { location: input.location, context, sshHost, image, sshKeyPath };
 }
 
 export class OcrConfiguration {
   private file: string;
   private value = blank;
-  private key = '';
 
   constructor(directory: string) {
     this.file = path.join(directory, 'ocr.json');
     try {
       const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      this.value = normalizeOcrSettings({ ...data, modelKey: '' });
-      const secret = path.join(path.dirname(this.file), 'ocr-model-key.enc');
-      this.key = decryptCredential(fs.existsSync(secret) ? fs.readFileSync(secret, 'utf8') : '', secret, 'OCR 模型 API Key').value;
+      this.value = normalizeOcrSettings(data);
     } catch { /* The local engine is the default for a new workspace. */ }
   }
 
-  state(): OcrSettings { return { ...this.value, modelKey: this.key }; }
+  state(): OcrSettings { return { ...this.value }; }
   save(input: OcrSettings): OcrSettings {
     const normalized = normalizeOcrSettings(input);
-    const key = normalized.modelKey || (normalized.modelBaseUrl === this.value.modelBaseUrl ? this.key : '');
-    if (key && !safeStorage.isEncryptionAvailable()) throw new Error('Windows 凭据加密不可用，无法保存模型 API Key。');
-    const { modelKey, ...publicValue } = normalized;
-    atomicWrite(this.file, JSON.stringify(publicValue, null, 2));
-    const secret = path.join(path.dirname(this.file), 'ocr-model-key.enc');
-    if (key) atomicWrite(secret, safeStorage.encryptString(key).toString('base64'));
-    else if (fs.existsSync(secret)) fs.unlinkSync(secret);
-    this.value = { ...normalized, modelKey: '' };
-    this.key = key;
+    atomicWrite(this.file, JSON.stringify(normalized, null, 2));
+    this.value = normalized;
     return this.state();
   }
 }
 
 export function dockerModel(model: WorkspaceModel | undefined, config: OcrSettings) {
-  // OCR 配置了独立模型信息时优先使用；留空则回退到模型配置里的文本模型。
-  const baseUrl = config.modelBaseUrl || model?.baseUrl;
-  const name = config.modelName || model?.model;
-  if (!baseUrl || !name) throw new Error('请先在 OCR 配置中填写模型地址和模型名称，或在模型配置中保存文本模型。');
-  const key = config.modelKey || model?.apiKey || 'no-auth';
-  const url = modelUrl(baseUrl);
-  // 本机地址统一映射为 host.docker.internal，让容器从 Docker 宿主机访问模型。
-  // 注意：若 Docker 在公司服务器，应改用容器可访问的公网/内网地址，不要留本机地址。
-  if (['localhost', '[::1]', '0.0.0.0', 'host.docker.internal'].includes(url.hostname) || /^127\./.test(url.hostname)) {
+  // OCR 统一使用「模型配置」中的文本模型，不再单独配置。
+  if (!model?.baseUrl || !model.model) throw new Error('请先在模型配置中保存文本模型。');
+  const url = modelUrl(model.baseUrl);
+  // 本地 Docker 容器需要访问宿主机上的模型服务，把本机地址映射为 host.docker.internal。
+  // 非本地部署时容器在服务器上，保持模型地址原样（由服务器侧配置可访问的地址）。
+  if (config.location === 'local' && (['localhost', '[::1]', '0.0.0.0', 'host.docker.internal'].includes(url.hostname) || /^127\./.test(url.hostname))) {
     url.hostname = 'host.docker.internal';
   }
   const value = url.href.replace(/\/+$/, '');
-  return { url: /\/chat\/completions$/i.test(value) ? value : `${value}/chat/completions`, name, key };
+  return { url: /\/chat\/completions$/i.test(value) ? value : `${value}/chat/completions`, name: model.model, key: model.apiKey || 'no-auth' };
+}
+
+const sshMarker = '# >>> androider-ocr >>>';
+const sshMarkerEnd = '# <<< androider-ocr <<<';
+
+/** Docker CLI's ssh:// helper calls the system ssh, which only reads IdentityFile from ~/.ssh/config. */
+export function configureSshIdentity(config: OcrSettings) {
+  if (config.location !== 'remote' || config.context || !config.sshHost || !config.sshKeyPath) return;
+  if (!fs.existsSync(config.sshKeyPath)) throw new Error('SSH 私钥文件不存在，请重新选择私钥文件。');
+  const host = /^ssh:\/\/[^@]+@([\w.-]+|\[[a-f\d:]+\])/i.exec(config.sshHost)?.[1];
+  if (!host) throw new Error('SSH 地址无效。');
+  const dir = path.join(os.homedir(), '.ssh');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'config');
+  const original = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const start = original.indexOf(sshMarker);
+  const end = start < 0 ? -1 : original.indexOf(sshMarkerEnd, start);
+  const kept = end < 0 ? original : original.slice(0, start) + original.slice(end + sshMarkerEnd.length).replace(/^\r?\n/, '');
+  const base = kept.replace(/^\s+/, '');
+  const escaped = config.sshKeyPath.replace(/\\/g, '/').replace(/"/g, '\\"');
+  const block = `${sshMarker}\nHost ${host}\n  HostName ${host}\n  IdentityFile "${escaped}"\n  IdentitiesOnly yes\n${sshMarkerEnd}`;
+  // OpenSSH uses the first occurrence of each keyword, so our block must stay at the top.
+  atomicWrite(file, base ? `${block}\n\n${base.trimEnd()}\n` : `${block}\n`);
+  try { fs.chmodSync(file, 0o600); } catch { /* Windows ignores POSIX mode. */ }
 }
 
 function engineArgs(config: OcrSettings) {
   if (config.location === 'local') return ['--host', localEngine];
-  return config.context ? ['--context', config.context] : ['--host', config.sshHost];
+  if (config.context) return ['--context', config.context];
+  configureSshIdentity(config);
+  return ['--host', config.sshHost];
 }
 
 async function docker(config: OcrSettings, args: string[], timeout = 9000) {
@@ -116,7 +127,7 @@ export async function assertDocker(config: OcrSettings) {
   try {
     const { stdout } = await docker(config, ['info', '--format', '{{.OSType}}']);
     if (stdout.trim() === 'linux') return;
-  } catch { throw new Error(config.location === 'local' ? '无法连接本机 Docker，请启动 Docker Desktop。' : '无法连接公司 Docker，请检查 Docker Context 或 SSH 权限。'); }
+  } catch { throw new Error(config.location === 'local' ? '无法连接本地 Docker，请启动 Docker Desktop。' : '无法连接非本地 Docker，请检查 Docker Context 或 SSH 权限。'); }
   throw new Error('代码扫描需要 Linux 容器引擎。');
 }
 

@@ -14,9 +14,7 @@ export interface OcrSettings {
   context: string;
   sshHost: string;
   image: string;
-  modelBaseUrl: string;
-  modelName: string;
-  modelKey: string;
+  sshKeyPath: string;
 }
 export type CodeScanInput =
   | { kind: 'review'; mode: 'mr'; url: string }
@@ -99,6 +97,7 @@ export interface CodeScanApi {
   ocrSave(config: OcrSettings): Promise<OcrSettings>;
   ocrTest(config: OcrSettings): Promise<string>;
   ocrContexts(): Promise<string[]>;
+  ocrPickSshKey(): Promise<string | null>;
   codeScanEnvironment(): Promise<CodeScanEnvironment>;
   codeScanDeploy(config: OcrSettings): Promise<OcrSettings>;
   codeScanList(kind: CodeScanKind): Promise<CodeScanRow[]>;

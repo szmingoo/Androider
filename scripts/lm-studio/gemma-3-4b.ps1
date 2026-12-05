@@ -12,7 +12,7 @@ param(
     [ValidateRange(1, 65535)]
     [int]$Port = 1234,
     [ValidateSet('0.0.0.0', '127.0.0.1')]
-    [string]$BindAddress = '127.0.0.1'
+    [string]$BindAddress = '0.0.0.0'
 )
 
 $ErrorActionPreference = 'Stop'

@@ -7,7 +7,7 @@ services:
       MINIO_ROOT_USER: androider
       MINIO_ROOT_PASSWORD: "${ANDROIDER_MINIO_SECRET:?missing MinIO secret}"
     ports:
-      - "127.0.0.1:19092:9000"
+      - "0.0.0.0:19092:9000"
     volumes:
       - data:/data
     restart: unless-stopped

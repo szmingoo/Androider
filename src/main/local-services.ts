@@ -17,6 +17,9 @@ const services = {
 
 export type LocalService = keyof typeof services;
 export const localServiceHost = '127.0.0.1';
+// 本机回环（仅宿主机可访问）与全网卡绑定（供 VMware 虚拟机等局域网客户端访问）都视为合法的 Androider 服务绑定。
+// 项目名、服务名、端口与数据卷仍会逐项校验，不会误认其他项目的容器。
+const allowedBindingHosts = new Set([localServiceHost, '0.0.0.0', '']);
 export const localMobsfUrl = `http://${localServiceHost}:${services.mobsf.port}`;
 export const localMinioUrl = `http://${localServiceHost}:${services.minio.port}`;
 
@@ -178,7 +181,7 @@ export async function deployLocalService(service: LocalService, options: {
   const bindings = Object.values(container.HostConfig.PortBindings || {}).flat();
   const binding = container.HostConfig.PortBindings?.[`${spec.containerPort}/tcp`]?.[0];
   if (labels?.['com.docker.compose.project'] !== spec.project || labels?.['com.docker.compose.service'] !== service || !volume ||
-    bindings.length !== 1 || binding?.HostIp !== localServiceHost || binding.HostPort !== String(spec.port)) {
+    bindings.length !== 1 || !allowedBindingHosts.has(binding?.HostIp ?? '') || binding?.HostPort !== String(spec.port)) {
     throw new Error(`Docker 已有同名容器 ${dockerName}，但它的项目、端口或数据卷与 Androider 配置不同。请手动配置连接。`);
   }
   if (service === 'postgres' && (varValue(container.Config.Env, 'POSTGRES_DB') !== 'androider' || varValue(container.Config.Env, 'POSTGRES_USER') !== 'androider')) {

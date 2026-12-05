@@ -225,6 +225,19 @@ function registerIpc() {
   handle('ocr:save', input => codeScans.ocr.save(input));
   handle('ocr:test', input => codeScans.testOcr(normalizeOcrSettings(input)));
   handle('ocr:contexts', dockerContexts);
+  handle('ocr:pick-ssh-key', async () => {
+    const selected = await dialog.showOpenDialog(win, {
+      title: '选择 SSH 私钥文件', properties: ['openFile'],
+      filters: [{ name: 'SSH 私钥', extensions: ['', 'pem', 'key', 'txt'] }, { name: '所有文件', extensions: ['*'] }]
+    });
+    if (selected.canceled) return null;
+    const file = selected.filePaths[0];
+    const content = fs.readFileSync(file, 'utf8');
+    if (content.length > 64 * 1024 || !/-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----/.test(content)) {
+      throw new Error('所选文件不是有效的 OpenSSH 私钥（未找到 PRIVATE KEY 标记）。');
+    }
+    return file;
+  });
   handle('ocr:deploy', input => codeScans.deployOcr(normalizeOcrSettings(input)));
   handle('code-scan:environment', () => codeScans.environment());
   handle('code-scan:list', kind => codeScans.list(kind));

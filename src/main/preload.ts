@@ -11,6 +11,7 @@ const api: Api = {
   ocrSave: config => ipcRenderer.invoke('ocr:save', config),
   ocrTest: config => ipcRenderer.invoke('ocr:test', config),
   ocrContexts: () => ipcRenderer.invoke('ocr:contexts'),
+  ocrPickSshKey: () => ipcRenderer.invoke('ocr:pick-ssh-key'),
   codeScanEnvironment: () => ipcRenderer.invoke('code-scan:environment'),
   codeScanDeploy: config => ipcRenderer.invoke('ocr:deploy', config),
   codeScanList: kind => ipcRenderer.invoke('code-scan:list', kind),

@@ -7,61 +7,61 @@ import { build } from 'esbuild';
 
 const directory = path.join(process.cwd(), '.test-data', `ocr-model-${Date.now()}`);
 fs.mkdirSync(directory, { recursive: true });
-const stub = path.join(directory, 'electron-stub.mjs');
-fs.writeFileSync(stub, `export const safeStorage = {
-  isEncryptionAvailable: () => true,
-  encryptString: value => Buffer.from('enc:' + value),
-  decryptString: value => Buffer.from(value.toString('utf8').replace(/^enc:/, '')).toString('utf8')
-};\n`);
 const bundle = path.join(directory, 'code-scan-docker.mjs');
-await build({ entryPoints: ['src/main/code-scan-docker.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm', packages: 'external',
-  alias: { electron: stub } });
+await build({ entryPoints: ['src/main/code-scan-docker.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm', packages: 'external' });
 const { dockerModel, normalizeOcrSettings, OcrConfiguration } = await import(pathToFileURL(bundle).href);
 
-const base = { location: 'local', context: '', sshHost: '', image: '', modelBaseUrl: '', modelName: '', modelKey: '' };
+const base = { location: 'local', context: '', sshHost: '', image: '', sshKeyPath: '' };
 const text = { baseUrl: 'http://localhost:1234/v1', model: 'qwen2.5-7b-instruct', apiKey: 'text-key' };
 
-test('OCR 独立模型地址与名称优先于文本模型，接口路径自动补全', () => {
-  const config = { ...base, modelBaseUrl: 'https://api.deepseek.com/v1/', modelName: 'deepseek-chat', modelKey: 'ocr-key' };
-  const model = dockerModel(text, config);
-  assert.equal(model.url, 'https://api.deepseek.com/v1/chat/completions');
-  assert.equal(model.name, 'deepseek-chat');
-  assert.equal(model.key, 'ocr-key');
-});
-
-test('OCR 留空时回退文本模型，本机地址映射为 host.docker.internal', () => {
+test('本地部署使用文本模型，本机地址映射为 host.docker.internal', () => {
   const model = dockerModel(text, base);
   assert.equal(model.url, 'http://host.docker.internal:1234/v1/chat/completions');
   assert.equal(model.name, 'qwen2.5-7b-instruct');
   assert.equal(model.key, 'text-key');
 });
 
-test('本机地址仅在 OCR 未配置时回退，配置了公网地址不再改写', () => {
-  const model = dockerModel(text, { ...base, modelBaseUrl: 'http://10.0.0.8:1234/v1', modelName: 'internal' });
-  assert.equal(model.url, 'http://10.0.0.8:1234/v1/chat/completions');
+test('非本地部署保持文本模型地址原样', () => {
+  const model = dockerModel({ ...text, baseUrl: 'http://192.168.53.1:1234/v1' }, { ...base, location: 'remote' });
+  assert.equal(model.url, 'http://192.168.53.1:1234/v1/chat/completions');
+  assert.equal(model.name, 'qwen2.5-7b-instruct');
+});
+
+test('接口路径已是 chat/completions 时不重复拼接', () => {
+  const model = dockerModel({ ...text, baseUrl: 'https://api.example.com/v1/chat/completions' }, base);
+  assert.equal(model.url, 'https://api.example.com/v1/chat/completions');
   assert.equal(model.key, 'text-key');
 });
 
-test('既无 OCR 模型也无文本模型时明确报错', () => {
-  assert.throws(() => dockerModel(undefined, base), /模型|文本模型/);
+test('未配置文本模型时明确报错', () => {
+  assert.throws(() => dockerModel(undefined, base), /文本模型/);
+  assert.throws(() => dockerModel({ baseUrl: '', model: '', apiKey: '' }, base), /文本模型/);
 });
 
-test('模型地址必须是合法 http(s) URL，密钥长度受限', () => {
-  assert.throws(() => normalizeOcrSettings({ ...base, modelBaseUrl: 'ftp://bad' }), /地址|URL/);
-  assert.throws(() => normalizeOcrSettings({ ...base, modelKey: 'x'.repeat(1025) }), /格式/);
-  assert.equal(normalizeOcrSettings({ ...base, modelBaseUrl: '  https://api.example.com/v1  ' }).modelBaseUrl, 'https://api.example.com/v1');
+test('OCR 配置仅校验部署位置、Docker Context、SSH 与镜像', () => {
+  assert.equal(normalizeOcrSettings({ ...base, image: '  androider-ocr:1.14.6  ' }).image, 'androider-ocr:1.14.6');
+  assert.throws(() => normalizeOcrSettings({ ...base, location: 'bad' }), /部署位置/);
+  assert.throws(() => normalizeOcrSettings({ ...base, location: 'remote' }), /Docker Context|SSH/);
+  assert.throws(() => normalizeOcrSettings({ ...base, location: 'remote', context: 'x', sshHost: 'ssh://u@h' }), /Docker Context|SSH/);
+  assert.throws(() => normalizeOcrSettings({ ...base, location: 'remote', sshHost: 'bad' }), /SSH/);
+  assert.throws(() => normalizeOcrSettings({ ...base, image: 'bad image!' }), /镜像/);
 });
 
-test('OCR 配置加密保存模型 Key，state 回显明文，留空沿用', () => {
+test('SSH 私钥路径仅在非本地场景保留，旧配置缺字段可兼容', () => {
+  const remote = normalizeOcrSettings({ ...base, location: 'remote', sshHost: 'ssh://u@host', sshKeyPath: 'C:/keys/androider-ocr-key' });
+  assert.equal(remote.sshKeyPath, 'C:/keys/androider-ocr-key');
+  assert.equal(normalizeOcrSettings({ ...base, sshKeyPath: 'C:/keys/id_rsa' }).sshKeyPath, '');
+  const legacy = new OcrConfiguration(directory).state();
+  assert.equal(typeof legacy.sshKeyPath, 'string');
+});
+
+test('OCR 配置保存往返不含模型字段', () => {
   const config = new OcrConfiguration(directory);
-  const first = config.save({ ...base, modelBaseUrl: 'https://api.example.com/v1', modelName: 'm1', modelKey: 'secret-1' });
-  assert.equal(first.modelKey, 'secret-1');
-  assert.equal(first.hasModelKey, undefined);
-  assert(!fs.readFileSync(path.join(directory, 'ocr.json'), 'utf8').includes('secret-1'));
-  const reloaded = new OcrConfiguration(directory);
-  assert.equal(reloaded.state().modelKey, 'secret-1');
-  const kept = reloaded.save({ ...base, modelBaseUrl: 'https://api.example.com/v1', modelName: 'm1', modelKey: '' });
-  assert.equal(kept.modelKey, 'secret-1');
-  const cleared = reloaded.save({ ...base, modelBaseUrl: 'https://other.example.com/v1', modelName: 'm2', modelKey: '' });
-  assert.equal(cleared.modelKey, '');
+  const input = { ...base, location: 'remote', sshHost: 'ssh://17742@192.168.31.147', image: 'my-ocr:1' };
+  const saved = config.save(input);
+  assert.deepEqual(saved, { location: 'remote', context: '', sshHost: input.sshHost, image: 'my-ocr:1', sshKeyPath: '' });
+  const raw = JSON.parse(fs.readFileSync(path.join(directory, 'ocr.json'), 'utf8'));
+  assert.equal('modelBaseUrl' in raw, false);
+  assert.equal('modelKey' in raw, false);
+  assert.deepEqual(new OcrConfiguration(directory).state(), saved);
 });

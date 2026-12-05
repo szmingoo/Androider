@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Container, Eye, EyeOff, GitBranch, Loader2, Plug, Save } from 'lucide-react';
+import { Container, Eye, EyeOff, FileKey2, GitBranch, Loader2, Plug, Save, X } from 'lucide-react';
 import type { CodeScanEnvironment, GitLabState, OcrSettings } from '../shared/code-scan';
 import { Modal } from './Modal';
 
@@ -88,7 +88,6 @@ export function OcrSettingsPage() {
   const [config, setConfig] = useState<OcrSettings>();
   const [status, setStatus] = useState<CodeScanEnvironment>();
   const [contexts, setContexts] = useState<string[]>([]);
-  const [revealed, setRevealed] = useState(false);
   const { busy, error, result, setError, attempt } = useAction();
 
   useEffect(() => {
@@ -129,27 +128,40 @@ export function OcrSettingsPage() {
   return <>
     <div className="page-heading"><div><h1>OCR 配置</h1><p>连接运行 Open Code Review 的 Docker。</p></div>
       {location === 'local' && <button className="button" disabled={disabled} onClick={() => config && void attempt('deploy', async () => {
-        await apply(await api.codeScanDeploy(config)); return '本机 OCR 已就绪，部署信息已保存。';
+        await apply(await api.codeScanDeploy(config)); return '本地 OCR 已就绪，部署信息已保存。';
       })}>{busy === 'deploy' ? <Loader2 className="spin" size={16}/> : <Container size={16}/>}部署 OCR</button>}
     </div>
     <section className="config-card security-settings-card">
       <header><Container size={21}/><div><h2>运行环境</h2></div></header>
       {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
         <label className="field">部署位置<select value={config.location} onChange={event => update({ location: event.target.value === 'remote' ? 'remote' : 'local', image: '' })}>
-          <option value="local">本机 Docker</option><option value="remote">公司 Docker</option>
+          <option value="local">本地</option><option value="remote">非本地</option>
         </select></label>
         <label className="field">OCR 镜像<input value={config.image} placeholder="留空时自动识别兼容镜像" onChange={event => update({ image: event.target.value })}/></label>
         {config.location === 'remote' && <>
           <label className="field">Docker Context<input list="ocr-docker-contexts" value={config.context} placeholder="例如 company-docker" onChange={event => update({ context: event.target.value, sshHost: '' })}/>
             <datalist id="ocr-docker-contexts">{contexts.map(name => <option key={name} value={name}/>)}</datalist></label>
           <label className="field">SSH 地址<input value={config.sshHost} placeholder="ssh://user@docker.example.com" onChange={event => update({ sshHost: event.target.value, context: '' })}/><small>Docker Context 和 SSH 地址任选一项。</small></label>
+          <label className="field">SSH 私钥 <span className="field-helper">可选</span>
+            <div className="input-with-button">
+              <input readOnly aria-label="SSH 私钥文件" value={config.sshKeyPath ? config.sshKeyPath.split(/[\\/]/).pop() || '' : ''} placeholder="未选择私钥文件"/>
+              <button type="button" className="button" aria-label="选择 SSH 私钥文件" disabled={disabled}
+                onClick={() => void attempt('pick-key', async () => {
+                  const file = await api.ocrPickSshKey();
+                  if (file) { update({ sshKeyPath: file }); return `已选择私钥文件：${file.split(/[\\/]/).pop()}，请点击「保存配置」生效。`; }
+                  return '';
+                })}><FileKey2 size={16}/></button>
+              {config.sshKeyPath && <button type="button" className="button" aria-label="清除 SSH 私钥" disabled={disabled} onClick={() => update({ sshKeyPath: '' })}><X size={16}/></button>}
+            </div>
+            <small>公司提供私钥时选这里；不填则使用 SSH 默认密钥。私钥文件保留在您的电脑上，应用只记录路径。</small>
+          </label>
         </>}
       </fieldset>}
-      {(busy === 'deploy' || status?.deploying) && <p className="security-hint" role="status">正在准备本机 OCR 镜像。首次部署可能需要下载镜像。</p>}
+      {(busy === 'deploy' || status?.deploying) && <p className="security-hint" role="status">正在准备本地 OCR 镜像。首次部署可能需要下载镜像。</p>}
       {(error || status?.ocrError) && <div className="error-banner" role="alert">{error || status?.ocrError}</div>}
       {result && <div className="connection-reply" role="status">{result}</div>}
       <footer className="security-connect-footer">
-        <p>{location === 'remote' ? '公司 Docker 使用已构建的兼容 OCR 镜像及当前账号的 Docker 权限。' : '本机部署完成后，自动保存镜像和连接信息。'}</p>
+        <p>{location === 'remote' ? '非本地部署使用服务器上的 OCR 镜像及对应 Docker 权限，模型由服务器侧单独配置。' : '本地部署使用模型配置中的文本模型，完成后自动保存镜像和连接信息。'}</p>
         <div className="button-group">
           <button className="button" disabled={disabled} onClick={() => config && void attempt('test', () => api.ocrTest(config))}><Plug size={15}/>测试连接</button>
           <button className="button primary" disabled={disabled} onClick={() => config && void attempt('save', async () => {
@@ -157,23 +169,6 @@ export function OcrSettingsPage() {
           })}><Save size={15}/>保存配置</button>
         </div>
       </footer>
-    </section>
-    <section className="config-card security-settings-card">
-      <header><Container size={21}/><div><h2>模型信息</h2><p>代码审查容器调用的模型，留空时沿用模型配置中的文本模型。</p></div></header>
-      {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
-        <label className="field code-settings-wide">服务地址 <span className="field-helper">Base URL</span>
-          <input value={config.modelBaseUrl} placeholder="https://api.example.com/v1 或 http://host.docker.internal:1234/v1"
-            onChange={event => update({ modelBaseUrl: event.target.value })}/>
-          <small>公司 Docker 请填容器可访问的公网或内网地址；本机 Docker 可留空沿用文本模型。</small></label>
-        <label className="field">API Key <span className="field-helper">本地免鉴权可留空</span>
-          <div className="input-with-button"><input aria-label="OCR 模型 API Key" type={revealed ? 'text' : 'password'} autoComplete="off"
-            value={config.modelKey} placeholder="输入模型服务的 API Key" onChange={event => update({ modelKey: event.target.value })}/>
-            <button type="button" className="button" aria-label={revealed ? '隐藏 OCR 模型 API Key' : '显示 OCR 模型 API Key'} aria-pressed={revealed}
-              onClick={() => setRevealed(!revealed)}>{revealed ? <EyeOff size={16}/> : <Eye size={16}/>}</button></div></label>
-        <label className="field">模型名称
-          <input value={config.modelName} placeholder="输入服务返回的模型 ID" onChange={event => update({ modelName: event.target.value })}/></label>
-      </fieldset>}
-      <footer className="security-connect-footer"><p>API Key 使用 Windows 凭据加密保存。</p></footer>
     </section>
   </>;
 }

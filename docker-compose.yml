@@ -5,7 +5,7 @@ services:
     container_name: androider-postgres
     restart: unless-stopped
     ports:
-      - "127.0.0.1:15432:5432"
+      - "0.0.0.0:15432:5432"
     environment:
       POSTGRES_DB: androider
       POSTGRES_USER: androider
