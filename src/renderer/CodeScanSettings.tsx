@@ -130,7 +130,7 @@ export function OcrSettingsPage() {
     <section className="config-card security-settings-card">
       <header><Container size={21}/><div><h2>运行环境</h2></div></header>
       {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
-        <label className="field">服务地址<input value={config.serviceUrl} placeholder="http://127.0.0.1:8090" onChange={event => update({ serviceUrl: event.target.value })}/><small>点「部署本地环境」会在本机自动部署，完成后自动填写地址和访问令牌；同事把地址改成部署机的 IP（如 http://192.168.53.1:8090）即可共用。</small></label>
+        <label className="field">服务地址<input value={config.serviceUrl} placeholder="http://127.0.0.1:8090" onChange={event => update({ serviceUrl: event.target.value })}/></label>
         <label className="field">访问令牌 <span className="field-helper">可选</span><div className="security-key">
           <input aria-label="扫描服务访问令牌" type={showToken ? 'text' : 'password'} autoComplete="new-password"
             value={config.serviceToken} placeholder="部署本地环境后自动生成，或填写服务端令牌"
