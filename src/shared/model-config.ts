@@ -78,6 +78,7 @@ export function midsceneModelFamily(config: WorkspaceModel) {
   if (usesGemmaVisionAdapter(config)) return 'glm-v'; // Borrow glm-v so locate works; GLM-only params are disabled in worker.
   const { legacyFamily } = config;
   const id = config.model.toLowerCase().replace(/_/g, '-');
+  const host = URL.canParse(config.baseUrl) ? new URL(config.baseUrl).hostname.toLowerCase() : '';
   // 豆包的推理接入点 ID 以 ep- 开头，无法只靠地址判断；模型名命中 doubao/ep- 时也能正确推断。
   const provider: ModelProvider = /^(ep-|doubao)|doubao/i.test(id) ? 'doubao' : inferModelProvider(config.baseUrl);
   if (legacyFamily) return legacyFamily;
@@ -92,6 +93,19 @@ export function midsceneModelFamily(config: WorkspaceModel) {
   if (/doubao[-.]seed/.test(id) || (provider === 'doubao' && id.startsWith('ep-'))) return 'doubao-seed';
   if (/auto[-.]?glm/.test(id)) return 'auto-glm';
   if (/glm[-.]?v|glm[-.]?\d+(?:\.\d+)?v(?:[-.]|$)/.test(id)) return 'glm-v';
+  // Kimi（月之暗面）：k3 系列单独走 kimi3，其余 kimi / moonshot 走 kimi。
+  if (/kimi3|kimi[-.]?k3|(?:^|[-.])k3(?:[-.]|$)/.test(id)) return 'kimi3';
+  if (/kimi|moonshot/.test(id) || host.includes('moonshot')) return 'kimi';
+  // 腾讯混元
+  if (/hunyuan|(?:^|[-.])hy[-.]?(?:vision|turbo|t1|large|standard)/.test(id) || host.includes('hunyuan')) return 'tencent-hy';
+  // 蚂蚁百灵
+  if (/ant[-.]?ling|(?:^|[-.])ling[-.]?(?:vl|lite|plus|flash|pro|turbo)/.test(id) || host.includes('ant-ling')) return 'ant-ling';
+  // 小米 MiMo
+  if (/xiaomi|mimo/.test(id) || host.includes('xiaomi')) return 'xiaomi-mimo';
+  // 阶跃星辰 Step
+  if (/(?:^|[-.])step[-.]?(?:1v|\d)|stepfun/.test(id) || host.includes('stepfun')) return 'step';
+  // jev
+  if (/(?:^|[-.])jev(?:[-.]|$)/.test(id)) return 'jev';
   if (/deepseek/.test(id)) return 'deepseek';
   if (/gemini/.test(id)) return 'gemini';
   if (/gpt[-.]?6/.test(id)) return 'gpt-6';

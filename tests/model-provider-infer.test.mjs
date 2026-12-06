@@ -48,6 +48,45 @@ test('midsceneModelFamily 按模型名推断主流模型族，任意部署工具
   }
 });
 
+test('midsceneModelFamily 覆盖 kimi / 混元 / 蚂蚁 / 小米 / 阶跃 / jev 六个模型族', () => {
+  const cases = [
+    ['kimi-k2-thinking', 'kimi'],
+    ['kimi-latest', 'kimi'],
+    ['moonshot-v1-8k', 'kimi'],
+    ['kimi-k3', 'kimi3'],
+    ['kimi3', 'kimi3'],
+    ['hunyuan-vision', 'tencent-hy'],
+    ['hy-vision', 'tencent-hy'],
+    ['hunyuan-t1', 'tencent-hy'],
+    ['ling-vl', 'ant-ling'],
+    ['ling-plus', 'ant-ling'],
+    ['ant-ling-flash', 'ant-ling'],
+    ['mimo-vl-7b', 'xiaomi-mimo'],
+    ['xiaomi-mimo-7b', 'xiaomi-mimo'],
+    ['step-1v', 'step'],
+    ['step-2', 'step'],
+    ['stepfun-step3', 'step'],
+    ['jev-7b', 'jev']
+  ];
+  for (const [model, expected] of cases) {
+    const got = midsceneModelFamily({ baseUrl: 'https://api.example.com/v1', model, apiKey: '' });
+    assert.equal(got, expected, `${model} 的适配器推断不正确`);
+  }
+});
+
+test('midsceneModelFamily 六个扩展族也能按服务地址兜底推断', () => {
+  const cases = [
+    ['https://api.moonshot.cn/v1', 'kimi'],
+    ['https://hunyuan.tencentcloudapi.com/v1', 'tencent-hy'],
+    ['https://api.stepfun.com/v1', 'step'],
+    ['https://api.xiaomimimo.com/v1', 'xiaomi-mimo']
+  ];
+  for (const [baseUrl, expected] of cases) {
+    const got = midsceneModelFamily({ baseUrl, model: 'some-vision-model', apiKey: '' });
+    assert.equal(got, expected, `${baseUrl} 的适配器推断不正确`);
+  }
+});
+
 test('gemma 视觉模型借用 glm-v 适配器时标记需要关闭 GLM 专属参数', () => {
   assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'gemma-3-4b-it', apiKey: '' }), true);
   assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'GEMMA-3-4B', apiKey: '' }), true);
