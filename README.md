@@ -196,6 +196,10 @@ npm run pack
 
 `npm run pack`（等同 `npm run pack:installer`）生成 Windows x64 安装程序 `release/Androider-<版本号>-Setup-x64.exe`。`npm run pack:portable` 可单独生成便携包。`database/init.sql` 是程序初始化数据库时执行的脚本，旧库升级脚本位于 `database/migrate-*.sql`。构建会生成 `release/数据库初始化.sql`，作为随发行包提供的手动执行副本。
 
+打包约定：Windows 上只打 Androider 安装包，不要为 iOS 版本（Ioser，仓库 `D:/code/Ioser`）打包。Ioser 的安装包必须在 macOS 上构建，不要在这里代打。两边代码保持同步，但打包平台各自独立。
+
+若 electron-builder 因安全策略拦截删除旧的 `release/win-unpacked`，把旧暂存目录改名保留（例如 `win-unpacked-<版本号>-prev`）后重新打包，不要强删。
+
 1.0.5 修复模拟器实例重复显示：同一安卓系统通过多个 ADB 地址连接时，按系统启动 ID 合并为一个实例，优先使用 MuMu 的实例端口。手工连接、已保存的设备选择及测试启动均会合并连接别名，避免同一台设备重复执行。同型号的独立实例分别保留；无法读取启动 ID 的连接保留原记录。
 
 1.0.6 增加 MiniCPM 点击和输入时的自动滚动查找，优先匹配名称唯一的原生可点击控件，并修复检查步骤中引号内的句号导致检查被错误编译为滚动的问题。
