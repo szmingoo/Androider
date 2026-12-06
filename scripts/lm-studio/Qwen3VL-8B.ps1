@@ -1,6 +1,6 @@
 param(
     [ValidateRange(1, 262144)]
-    [int]$ContextLength = 8192,
+    [int]$ContextLength = 16384,
     [ValidateRange(1, 2147483647)]
     [int]$Parallel = 1,
     [ValidateRange(1, 2147483647)]
