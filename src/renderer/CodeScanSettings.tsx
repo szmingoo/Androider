@@ -70,7 +70,11 @@ export function GitLabSettingsPage() {
       <footer className="security-connect-footer">
         <button className="button" disabled={!saved?.hasToken || Boolean(busy)} onClick={() => setClear(true)}>清除已存令牌</button>
         <div className="button-group">
-          <button className="button" disabled={!saved || Boolean(busy)} onClick={() => void attempt('test', () => api.gitlabTest(input))}><Plug size={15}/>测试连接</button>
+          <button className="button" disabled={!saved || Boolean(busy)} onClick={() => void attempt('test', async () => {
+            const text = await api.gitlabTest(input);
+            apply(await api.gitlabSave(input)); // 测试通过才落盘；失败时保留已保存的配置
+            return text;
+          })}><Plug size={15}/>测试连接</button>
           <button className="button primary" disabled={!saved || Boolean(busy)} onClick={() => void attempt('save', async () => {
             apply(await api.gitlabSave(input)); return 'GitLab 配置已保存。';
           })}><Save size={15}/>保存配置</button>
@@ -146,7 +150,11 @@ export function OcrSettingsPage() {
       <footer className="security-connect-footer">
         <p>「部署本地环境」会在本机构建并启动 HTTP 扫描服务，一个服务同时提供代码审查、安全检查和性能检查。配置完成后服务地址和访问令牌会自动填写并保存。三种检查共用「模型配置」中的文本模型，服务端需能访问该模型地址。</p>
         <div className="button-group">
-          <button className="button" disabled={disabled} onClick={() => config && void attempt('test', () => api.ocrTest(config))}><Plug size={15}/>测试连接</button>
+          <button className="button" disabled={disabled} onClick={() => config && void attempt('test', async () => {
+            const text = await api.ocrTest(config);
+            await apply(await api.ocrSave(config)); // 测试通过才落盘；失败时保留已保存的配置
+            return text;
+          })}><Plug size={15}/>测试连接</button>
           <button className="button primary" disabled={disabled} onClick={() => config && void attempt('save', async () => {
             await apply(await api.ocrSave(config)); return 'OCR 配置已保存。';
           })}><Save size={15}/>保存配置</button>

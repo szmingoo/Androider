@@ -68,7 +68,10 @@ export function MinioConfigPage() {
       <footer className="security-connect-footer">
         <p>公司服务使用现有的存储桶。连接密钥加密保存在本机。</p>
         <div className="button-group">
-          <button className="button" disabled={disabled} onClick={() => void attempt('test', async () => { await api.minioTest(connection); setResult('MinIO 上传和读取已验证。'); })}>测试连接</button>
+          <button className="button" disabled={disabled} onClick={() => void attempt('test', async () => {
+            await api.minioTest(connection);
+            apply(await api.minioSave(connection), 'MinIO 上传和读取已验证，配置已自动保存。');
+          })}>测试连接</button>
           <button className="button primary" disabled={disabled} onClick={() => void attempt('save', async () => {
             await api.minioTest(connection); apply(await api.minioSave(connection), '连接配置已保存，读写验证通过。');
           })}><Plug size={15}/>保存并测试连接</button>

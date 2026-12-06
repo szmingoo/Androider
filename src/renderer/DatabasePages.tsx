@@ -43,7 +43,9 @@ export function DatabasePage({ state, deploying, deploymentRevision, onDeploy, o
         {state.database.config.enabled && <button className="button primary" disabled={disabled} onClick={() => void task('reconnect', async () => { const next = await api.databaseConnect(); onState(next); notice(['数据库已重新连接，待补写结果已同步', ...connectionNotes(next)].join('；')); })}>{busy === 'reconnect' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}重新连接</button>}
         <button className="button" disabled={disabled} onClick={() => void task('test', async () => {
           setReply('');
-          setReply(await api.databaseTest(draft));
+          const text = await api.databaseTest(draft);
+          await save(); // 测试通过才落盘；失败时保留之前保存的配置
+          setReply(text);
         })}>{busy === 'test' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}测试连接</button>
         {state.database.config.enabled ? <button className="button" disabled={disabled} onClick={() => void task('disconnect', async () => { onState(await api.databaseDisconnect()); notice('已切回本地文件模式'); })}><Unplug size={15}/>断开数据库</button> : <button className="button primary" disabled={disabled} onClick={() => void task('connect', async () => { await save(); const next = await api.databaseConnect(); onState(next); notice(['已连接数据库并载入用例与最近结果', ...connectionNotes(next)].join('；')); })}>{busy === 'connect' ? <Loader2 size={15} className="spin"/> : <Database size={15}/>}连接并使用</button>}
       </footer>

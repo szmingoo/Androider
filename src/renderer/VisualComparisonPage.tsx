@@ -72,7 +72,10 @@ export function FigmaConfigPage() {
       {message && <p className={message.error ? 'error-banner' : 'connection-reply'} role={message.error ? 'alert' : 'status'}>{message.text}</p>}
       <footer><button className="button" disabled={pending || !connection?.configured} onClick={() => void action(() => save(''))}><Trash2 size={15}/>移除令牌</button>
         <div className="button-group"><button className="button" disabled={pending || (!connection?.configured && !token.trim()) || !link.trim()} onClick={() => void action(async () => {
-          await api.figmaTest(token.trim(), link.trim()); return '连接成功，已成功读取该画板的 PNG。';
+          await api.figmaTest(token.trim(), link.trim());
+          // 测试通过才落盘；令牌留空表示沿用已保存值，此时只由 figmaTest 保存验证链接，避免清空令牌。
+          if (token.trim()) await save(token.trim());
+          return '连接成功，已成功读取该画板的 PNG。';
         })}>{pending && <Loader2 className="spin" size={15}/>}测试连接</button>
         <button className="button primary" disabled={!connection || pending || !token.trim()} onClick={() => void action(() => save(token.trim()))}><Check size={15}/>保存令牌</button></div>
       </footer>
