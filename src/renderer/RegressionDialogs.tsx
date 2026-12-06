@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, FileText, Loader2, Play, RefreshCw, Save, Square, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, Play, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import type { Device, InstalledApplication } from '../shared/types';
-import type { RegressionImage, RegressionRow } from '../shared/regression';
+import type { RegressionRow } from '../shared/regression';
 import { PackagePicker } from './PackagePicker';
 
 const api = window.api;
@@ -42,62 +42,6 @@ function RegressionDialog({ title, subtitle, onCancel, wide, className = '', chi
   </dialog>;
 }
 
-type ReplayTarget = { deviceId: string; packageName: string; runId?: string };
-
-function RegressionReplayPreview({ row, target, onClose }: { row: RegressionRow; target: ReplayTarget; onClose: () => void }) {
-  const [frame, setFrame] = useState<RegressionImage>();
-  const [frameError, setFrameError] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const run = row.runs.find(item => item.id === target.runId);
-  const running = !run || run.status === 'running';
-  const runId = target.runId;
-
-  useEffect(() => {
-    if (!runId) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function capture() {
-      try {
-        const next = await api.regressionReplayFrame(row.id, runId!);
-        if (active) { setFrame(next); setFrameError(''); }
-      } catch (cause) {
-        if (active) setFrameError(regressionErrorText(cause));
-      }
-      if (active && running) timer = setTimeout(capture, 300);
-    }
-    void capture();
-    return () => { active = false; clearTimeout(timer); };
-  }, [row.id, runId, running]);
-
-  async function attempt(task: () => Promise<void>) {
-    if (busy) return;
-    setBusy(true); setError('');
-    try { await task(); } catch (cause) { setError(regressionErrorText(cause)); }
-    finally { setBusy(false); }
-  }
-  const landscape = frame && frame.width > frame.height;
-  return <RegressionDialog title="实时回放" subtitle={`${row.name} · ${target.deviceId}${target.packageName ? ` · ${target.packageName}` : ''}`}
-    className={`regression-recorder${landscape ? ' is-landscape' : ''}`} onCancel={() => { if (runId && !busy) onClose(); }}>
-    <div className="modal-body regression-recorder-body">
-      <div className="regression-screen regression-screen-readonly">
-        {frame ? <div className="regression-screen-image" style={{ width: `min(100%, var(--preview-height) * ${frame.width / frame.height})` }}>
-          <img src={frame.image} alt="MuMu 实时回放画面" draggable={false}/>
-        </div> : <span role="status">{running ? '正在连接回放画面…' : '暂无设备画面'}</span>}
-      </div>
-      <p className="regression-preview-status" data-status={run?.status} role="status">
-        {running && <Loader2 size={14} className="spin"/>}{run?.message || '正在启动回放…'}
-      </p>
-      {(error || (frameError && (running || !frame))) && <div className="error-banner" role="alert">{error || frameError}</div>}
-    </div>
-    <footer className="modal-footer">
-      <button className="button" disabled={!runId || busy} onClick={onClose}>关闭预览</button>
-      {running ? <button className="button danger-fill" disabled={!runId || busy} onClick={() => runId && void attempt(() => api.regressionStop(runId))}><Square size={15}/>停止回放</button>
-        : <button className="button primary" disabled={!run?.report || busy} onClick={() => run && void attempt(() => api.regressionReport(row.id, run.id))}><FileText size={15}/>查看报告</button>}
-    </footer>
-  </RegressionDialog>;
-}
-
 export function RegressionReplayDialog({ row, devices, devicesBusy, refreshDevices, onClose }: {
   row: RegressionRow; devices: Device[]; devicesBusy: boolean; refreshDevices: () => Promise<void>; onClose: () => void;
 }) {
@@ -105,10 +49,6 @@ export function RegressionReplayDialog({ row, devices, devicesBusy, refreshDevic
   const [chosenPackage, setChosenPackage] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [target, setTarget] = useState<ReplayTarget | undefined>(() => {
-    const latest = row.runs[0];
-    if (latest?.status === 'running') return { deviceId: latest.deviceId, packageName: latest.packageName || '', runId: latest.id };
-  });
   const online = devices.filter(device => device.state === 'device');
   const device = online.find(item => item.id === deviceId);
   const { applications, refresh } = useRegressionApplications(device?.id);
@@ -122,14 +62,13 @@ export function RegressionReplayDialog({ row, devices, devicesBusy, refreshDevic
   async function replay() {
     if (!device || !valid || busy) return;
     setBusy(true); setError('');
-    const next = { deviceId: device.id, packageName };
-    setTarget(next);
-    try { setTarget({ ...next, runId: await api.regressionRun(row.id, device.id, packageName) }); }
-    catch (cause) { setTarget(undefined); setError(regressionErrorText(cause)); }
+    try {
+      await api.regressionRun(row.id, device.id, packageName);
+      // 回放直接在 MuMu 实例里执行；关闭弹窗，不再显示实时预览。
+      onClose();
+    } catch (cause) { setError(regressionErrorText(cause)); }
     finally { setBusy(false); }
   }
-
-  if (target) return <RegressionReplayPreview row={row} target={target} onClose={onClose}/>;
 
   return <RegressionDialog title="回放脚本" subtitle={row.name} onCancel={() => { if (!busy) onClose(); }}>
     <form onSubmit={event => { event.preventDefault(); void replay(); }}>

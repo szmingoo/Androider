@@ -313,7 +313,7 @@ export function RegressionPage({ devices, preferred, devicesBusy, refreshDevices
               </td>
               <td>{replayStatus(run)}</td>
               <td><div className="regression-row-actions">
-                {running ? <button className="button regression-replay-action" disabled={!!busy} onClick={() => openDialog(row, 'replay')}><Play size={13}/>查看回放</button>
+                {running ? <button className="button regression-replay-action" disabled={!!busy} onClick={() => run && void attempt('stop', () => api.regressionStop(run.id))}><Square size={13}/>停止回放</button>
                   : <button className="button regression-replay-action" disabled={!ready || replaying || !!busy} onClick={() => openDialog(row, 'replay')}><Play size={13}/>回放</button>}
                 <button className="button regression-delete-action" disabled={row.status === 'uploading' || running || !!busy} onClick={() => openDialog(row, 'delete')}><Trash2 size={13}/>删除</button>
                 <button className="button" disabled={!!busy} onClick={() => openDialog(row, 'rename')}><Pencil size={13}/>更名</button>

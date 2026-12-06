@@ -9,7 +9,7 @@ const directory = path.join(process.cwd(), '.test-data', `adb-display-${Date.now
 fs.mkdirSync(directory, { recursive: true });
 const bundle = path.join(directory, 'adb.mjs');
 await build({ entryPoints: ['src/main/adb.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm' });
-const { parseFocusedDisplay, parseDisplayTokens, screenshotArgs } = await import(pathToFileURL(bundle).href);
+const { parseFocusedDisplay, parseDisplayTokens, parsePackageDisplay, screenshotArgs } = await import(pathToFileURL(bundle).href);
 
 const windowDump = `
   Display{#7 state=ON size=720x1280 ROTATION_0}:
@@ -48,6 +48,31 @@ test('parseDisplayTokens 把小 displayId 映射到 screencap 需要的唯一 ID
   assert.equal(tokens.get(6), '4619827203584079877');
   const fallback = parseDisplayTokens('  mDisplayId=6\n  mPrimaryDisplayDevice=mumuscreen005(local:4619827203584079877)\n');
   assert.equal(fallback.get(6), '4619827203584079877');
+});
+
+const imeWindowDump = `
+  mCurrentFocus=null
+  mFocusedApp=ActivityRecord{109023641 u0 com.android.settings/.Settings t37}
+  displayId=0
+  Window #0 Window{98bd3b0 u0 com.androider.testlab/com.androider.testlab.MainActivity}:
+    mOwnerUid=10053 package=com.androider.testlab
+  imeInputTarget in display# 6 Window{98bd3b0 u0 com.androider.testlab/com.androider.testlab.MainActivity}
+  imeControlTarget in display# 6 Window{98bd3b0 u0 com.androider.testlab/com.androider.testlab.MainActivity}
+`;
+
+test('parsePackageDisplay 通过 imeInputTarget 找到应用所在 display', () => {
+  assert.equal(parsePackageDisplay(imeWindowDump, 'com.androider.testlab'), 6);
+});
+
+test('parsePackageDisplay 包名不匹配或非法时返回 undefined', () => {
+  assert.equal(parsePackageDisplay(imeWindowDump, 'com.other.app'), undefined);
+  assert.equal(parsePackageDisplay(imeWindowDump, ''), undefined);
+  assert.equal(parsePackageDisplay(imeWindowDump, 'com.x; rm -rf /'), undefined);
+});
+
+test('parsePackageDisplay 回退按 display 段落定位目标窗口', () => {
+  const dump = `  displayId=5\n  Window{111 u0 com.android.settings/.Settings}\n  displayId=7\n  Window{222 u0 com.androider.testlab/.MainActivity}`;
+  assert.equal(parsePackageDisplay(dump, 'com.androider.testlab'), 7);
 });
 
 test('screenshotArgs 仅在指定 display 时追加 -d，且忽略非法 token', () => {

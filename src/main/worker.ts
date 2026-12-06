@@ -1,10 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { screenshot } from './adb';
+import { packageDisplay, screenshot } from './adb';
 import { redact } from './domain';
 import { createMiniCpmClient, executeMiniCpmSteps } from './minicpm';
 import { captureUiSnapshot } from './android-ui';
-import { scaleRegressionGestures } from './regression-recorder';
+import { playbackRegressionGestures } from './regression-recorder';
 import { usesMiniCpmAdapter, usesGemmaVisionAdapter, midsceneModelFamily } from '../shared/model-config';
 import type { CaseProgress, Settings, TestCase } from '../shared/types';
 import type { RegressionStep } from '../shared/regression';
@@ -89,11 +89,15 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
         await agent.launch(yamlLaunch);
       }
       phase('executing', '正在回放 YAML 脚本…');
-      let playback = yaml;
+      // MuMu 多开时应用常不在 display 0；探测应用所在屏，让 input 命令打到应用而非桌面。
+      const displayIndex = yamlLaunch ? await packageDisplay(adbPath, deviceId, yamlLaunch) : undefined;
+      let target = { width: 0, height: 0 };
       if (yaml.includes('androider-screen:')) {
         const frame = await screenshot(adbPath, deviceId);
-        playback = scaleRegressionGestures(yaml, { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) });
+        target = { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) };
       }
+      const playback = playbackRegressionGestures(yaml, target, displayIndex);
+      if (displayIndex && displayIndex > 0) log(`回放操作已定向到应用所在屏幕 display ${displayIndex}。`);
       await agent.runYaml(playback);
     } else {
       await agent.recordToReport('用例名称', { content: testCase.name || `用例 ${testCase.id}` });

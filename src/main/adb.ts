@@ -261,6 +261,28 @@ export function parseFocusedDisplay(windowDump: string): number | undefined {
   return undefined;
 }
 
+// 按包名定位应用窗口所在 display。MuMu 多开时应用常不在 display 0，
+// 而 mCurrentFocus 可能为空，imeInputTarget 行仍会把包名与 display 绑定。
+export function parsePackageDisplay(windowDump: string, packageName: string): number | undefined {
+  if (!packageName || !/^[\w.]+$/.test(packageName)) return undefined;
+  const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const windowRef = new RegExp(`Window\\{[^}]*\\b${escaped}/[^}]*\\}`);
+  // 首选 imeInputTarget/imeControlTarget：一行内同时给出 display 号与窗口包名。
+  const ime = new RegExp(`ime(?:Input|Control)Target\\s+in\\s+display#\\s+(\\d+)\\s+${windowRef.source}`, 'g');
+  for (const match of windowDump.matchAll(ime)) {
+    const index = Number(match[1]);
+    if (Number.isInteger(index) && index > 0) return index;
+  }
+  // 回退：按 display 段落扫描，段落内出现目标包名的窗口即取该段 display 号。
+  let index: number | undefined;
+  for (const line of windowDump.split(/\r?\n/)) {
+    const heading = /^\s*displayId=(\d+)\s*$/.exec(line);
+    if (heading) { index = Number(heading[1]); continue; }
+    if (index !== undefined && index > 0 && windowRef.test(line)) return index;
+  }
+  return undefined;
+}
+
 export function parseDisplayTokens(displayDump: string): Map<number, string> {
   const tokens = new Map<number, string>();
   for (const match of displayDump.matchAll(/displayId=(\d+),\s*uniqueId='local:(\d+)'/g)) tokens.set(Number(match[1]), match[2]);
@@ -280,6 +302,14 @@ export async function activeDisplay(adbPath: string, deviceId: string): Promise<
     if (index === undefined || index === 0) return undefined;
     const token = parseDisplayTokens(displays).get(index);
     return token ? { index, token } : undefined;
+  } catch { return undefined; }
+}
+
+// 探测目标应用所在 display 序号（供 input -d 使用）。返回 undefined 表示回退到默认屏。
+export async function packageDisplay(adbPath: string, deviceId: string, packageName: string): Promise<number | undefined> {
+  try {
+    const windows = await adbCommand(adbPath, ['-s', deviceId, 'shell', 'dumpsys', 'window'], 6000);
+    return parsePackageDisplay(windows, packageName);
   } catch { return undefined; }
 }
 

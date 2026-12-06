@@ -128,12 +128,10 @@ try {
   assert.equal(await replay.isDisabled(), true);
   await replayConfig.getByLabel('回放实例', { exact: true }).selectOption(chosenDevice);
   await replay.click();
-  const live = page.getByRole('dialog', { name: '实时回放', exact: true });
-  await live.getByRole('img', { name: 'MuMu 实时回放画面', exact: true }).waitFor({ timeout: 30000 });
-  assert.equal(await live.getByRole('textbox').count(), 0);
-  await live.getByText('回放通过。', { exact: true }).waitFor({ timeout: 90000 });
-  await live.getByRole('button', { name: '关闭预览', exact: true }).click();
-  await updatedRow.getByText('成功', { exact: true }).waitFor();
+  // 点开始回放后配置弹窗直接关闭，回放在 MuMu 实例里真实执行，不再显示实时预览。
+  await page.getByRole('dialog', { name: '回放脚本', exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('dialog', { name: '实时回放', exact: true }).count(), 0);
+  await updatedRow.getByText('成功', { exact: true }).waitFor({ timeout: 90000 });
   await reportButton.click({ timeout: 90000 });
   const state = await page.evaluate(() => window.api.regressionState());
   const latest = state.rows[0].runs[0];

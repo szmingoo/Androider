@@ -144,28 +144,42 @@ export class RegressionRecorder {
   async close() { await this.device?.destroy(); }
 }
 
-export function scaleRegressionGestures(yaml: string, target: Screen) {
+// 回放改写：坐标缩放到目标实例，并让所有 input 命令打到应用所在 display。
+// MuMu 多开时应用常不在 display 0，input 默认打 display 0（桌面）会导致回放看似没操作。
+export function playbackRegressionGestures(yaml: string, target: { width: number; height: number }, displayIndex?: number) {
   const document = parseDocument(yaml);
   const tasks = document.get('tasks', true);
   if (!isSeq(tasks)) return yaml;
+  const validDisplay = Number.isInteger(displayIndex) && displayIndex! > 0 ? displayIndex : undefined;
   for (const task of tasks.items) {
     const flow = isMap(task) && task.get('flow', true);
     if (!isSeq(flow)) continue;
     for (const item of flow.items) {
       const node = isMap(item) && item.get('runAdbShell', true);
       if (!isScalar(node) || typeof node.value !== 'string') continue;
+      const raw = node.value as string;
+      if (!/^input\s/.test(raw)) continue;
+      // 已带 -d 的命令不再改写；仅处理录制器生成的标准 input 命令。
+      if (/(?:^|\s)-d\s/.test(raw)) continue;
       const reference = node.comment?.match(viewportComment);
-      const command = node.value.match(/^input (tap|swipe) (\d+) (\d+)(?: (\d+) (\d+) (\d+))?$/);
-      if (!reference || !command || (command[1] === 'swipe') !== Boolean(command[4])) continue;
-      const width = Number(reference[1]);
-      const height = Number(reference[2]);
-      if (!width || !height || (width > height) !== (target.width > target.height)) throw new Error('录制与回放实例的屏幕方向不同。请将目标实例切换到录制时的方向。');
-      const x = (value: string) => Math.min(target.width - 1, Math.round(Number(value) * target.width / width));
-      const y = (value: string) => Math.min(target.height - 1, Math.round(Number(value) * target.height / height));
-      const start = [x(command[2]), y(command[3])];
-      const coordinates = command[1] === 'swipe' ? [...start, x(command[4]), y(command[5]), command[6]] : start;
-      node.value = 'input ' + command[1] + ' ' + coordinates.join(' ');
+      const command = raw.match(/^input (tap|swipe) (\d+) (\d+)(?: (\d+) (\d+) (\d+))?$/);
+      let next = raw;
+      if (reference && command && (command[1] === 'swipe') === Boolean(command[4])) {
+        const width = Number(reference[1]);
+        const height = Number(reference[2]);
+        if (!width || !height || (width > height) !== (target.width > target.height)) throw new Error('录制与回放实例的屏幕方向不同。请将目标实例切换到录制时的方向。');
+        const x = (value: string) => Math.min(target.width - 1, Math.round(Number(value) * target.width / width));
+        const y = (value: string) => Math.min(target.height - 1, Math.round(Number(value) * target.height / height));
+        const start = [x(command[2]), y(command[3])];
+        const coordinates = command[1] === 'swipe' ? [...start, x(command[4]), y(command[5]), command[6]] : start;
+        next = 'input ' + command[1] + ' ' + coordinates.join(' ');
+      }
+      node.value = validDisplay ? next.replace(/^input\s+/, `input -d ${validDisplay} `) : next;
     }
   }
   return document.toString();
+}
+
+export function scaleRegressionGestures(yaml: string, target: Screen) {
+  return playbackRegressionGestures(yaml, target);
 }

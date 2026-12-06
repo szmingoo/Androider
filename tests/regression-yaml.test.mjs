@@ -15,7 +15,7 @@ function load(entry) {
 }
 
 const { validateRegressionYaml } = load('src/main/regression-yaml.ts');
-const { scaleRegressionGestures } = load('src/main/regression-recorder.ts');
+const { scaleRegressionGestures, playbackRegressionGestures } = load('src/main/regression-recorder.ts');
 
 test('replay binds to the selected Android instance and retains the original stored YAML', () => {
   const source = [
@@ -49,4 +49,33 @@ test('recorded gestures scale to another MuMu resolution without changing manual
     'input tap 450 1200', 'input swipe 450 1500 450 600 250', 'input tap 22 33'
   ]);
   assert.throws(() => scaleRegressionGestures(playback, { width: 1800, height: 900 }), /屏幕方向不同/);
+});
+
+test('playback input commands are routed to the app display, including key events', () => {
+  const source = [
+    'android: {}', 'tasks:', '  - name: 操作列表', '    flow:',
+    '      - runAdbShell: input tap 300 800 # androider-screen: 600x1200',
+    '      - runAdbShell: input keyevent 4',
+    '      - runAdbShell: input swipe 300 1000 300 400 250 # androider-screen: 600x1200'
+  ].join('\n');
+  const { playback } = validateRegressionYaml(source);
+  const result = parse(playbackRegressionGestures(playback, { width: 600, height: 1200 }, 6));
+  assert.deepEqual(result.tasks[0].flow.map(step => step.runAdbShell), [
+    'input -d 6 tap 300 800', 'input -d 6 keyevent 4', 'input -d 6 swipe 300 1000 300 400 250'
+  ]);
+});
+
+test('playback respects an existing -d flag and ignores display 0', () => {
+  const source = [
+    'android: {}', 'tasks:', '  - name: 操作列表', '    flow:',
+    '      - runAdbShell: input -d 5 tap 12 34',
+    '      - runAdbShell: input keyevent 66'
+  ].join('\n');
+  const { playback } = validateRegressionYaml(source);
+  const result = parse(playbackRegressionGestures(playback, { width: 0, height: 0 }, 6));
+  assert.deepEqual(result.tasks[0].flow.map(step => step.runAdbShell), [
+    'input -d 5 tap 12 34', 'input -d 6 keyevent 66'
+  ]);
+  const noDisplay = parse(playbackRegressionGestures(playback, { width: 0, height: 0 }, 0));
+  assert.equal(noDisplay.tasks[0].flow[1].runAdbShell, 'input keyevent 66');
 });

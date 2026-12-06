@@ -297,23 +297,18 @@ try {
   await instances.selectOption('preview-fixture');
   await page.waitForFunction(() => document.querySelector('dialog[open] input[aria-label="应用（APK 包名）"]')?.value === 'com.fixture.recorded');
   await play.click();
-  const live = page.getByRole('dialog', { name: '实时回放' });
-  await live.getByText('正在启动回放…').waitFor();
+  // 点开始回放后配置弹窗直接关闭，不再弹出实时预览窗口。
+  await page.getByRole('dialog', { name: '回放脚本' }).waitFor({ state: 'detached' });
   await app.evaluate(async () => {
     for (let attempt = 0; !globalThis.continueReplay && attempt < 40; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
     globalThis.continueReplay();
   });
-  await live.getByRole('img', { name: 'MuMu 实时回放画面' }).waitFor();
-  assert.equal(await live.getByRole('textbox').count(), 0);
-  await live.getByText('正在按脚本操作。').waitFor();
-  const captures = await app.evaluate(async () => {
-    for (let attempt = 0; globalThis.replayFrames < 2 && attempt < 40; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
-    return globalThis.replayFrames;
-  });
-  assert(captures >= 2);
-  await live.getByRole('button', { name: '停止回放' }).click();
-  await live.getByText('已停止回放。').waitFor();
-  await live.getByRole('button', { name: '关闭预览' }).click();
+  await row.getByText('正在按脚本操作。').waitFor();
+  assert.equal(await page.getByRole('dialog', { name: '实时回放' }).count(), 0);
+  const captures = await app.evaluate(() => globalThis.replayFrames);
+  assert.equal(captures, 0, 'no live preview frames should be captured');
+  await row.getByRole('button', { name: '停止回放', exact: true }).click();
+  await row.getByText('已停止回放。').waitFor();
   await row.getByText('已停止', { exact: true }).waitFor();
-  console.log('PASS: Recording dialog resizing and controls, script pagination and search, recording app selection, live replay and stop.');
+  console.log('PASS: Recording dialog resizing and controls, script pagination and search, recording app selection, replay close-and-run and stop.');
 } finally { await app.close(); }
