@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, CircleHelp, Download, Eye, EyeOff, FileText, Loader2, PlugZap, Power, RefreshCw, Sparkles } from 'lucide-react';
-import { emptyTextModel, modelKindLabels, type LmStudioDeployProgress, type ModelKind, type WorkspaceModel } from '../shared/model-config';
+import { emptyTextModel, modelKindLabels, type LmStudioDeployProgress, type LmStudioDeployResult, type ModelKind, type WorkspaceModel } from '../shared/model-config';
 import type { Settings } from '../shared/types';
 
 const api = window.api;
@@ -30,6 +30,18 @@ export function ModelPage({ initial, migration, onSave, notice }: {
     finally { setPending(undefined); }
   }
 
+  // 部署成功后自动落盘：把部署结果合并进当前配置并保存，避免只回填界面、settings.json 仍是旧值。
+  async function saveDeployed(kind: ModelKind, deployed: LmStudioDeployResult) {
+    const nextModel = { baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey };
+    const saved = await onSave({
+      ...initial,
+      model: kind === 'vision' ? nextModel : vision,
+      textModel: kind === 'text' ? nextModel : (text.model.trim() ? text : undefined)
+    });
+    setVision(saved.model); setText(saved.textModel ?? emptyTextModel);
+    return saved;
+  }
+
   return <>
     <div className="page-heading"><div><h1>模型配置</h1></div>
       <button className="button primary" disabled={!!pending || !canSave} onClick={() => void save()}>
@@ -39,17 +51,18 @@ export function ModelPage({ initial, migration, onSave, notice }: {
     {migration && <p className="form-note" role="status"><CircleHelp size={15}/>{migration}</p>}
     {error && <p className="error-banner" role="alert">{error}</p>}
     <div className="model-config-layout">
-      <ModelConnection kind="vision" model={vision} setModel={setVision} pending={pending} setPending={setPending} deployProgress={deployProgress.vision}/>
-      <ModelConnection kind="text" model={text} setModel={setText} pending={pending} setPending={setPending} deployProgress={deployProgress.text}/>
+      <ModelConnection kind="vision" model={vision} setModel={setVision} pending={pending} setPending={setPending} deployProgress={deployProgress.vision} onDeployed={saveDeployed}/>
+      <ModelConnection kind="text" model={text} setModel={setText} pending={pending} setPending={setPending} deployProgress={deployProgress.text} onDeployed={saveDeployed}/>
     </div>
   </>;
 }
 
-function ModelConnection({ kind, model, setModel, pending, setPending, deployProgress }: {
+function ModelConnection({ kind, model, setModel, pending, setPending, deployProgress, onDeployed }: {
   kind: ModelKind; model: WorkspaceModel; setModel: React.Dispatch<React.SetStateAction<WorkspaceModel>>;
   pending: 'save' | { kind: ModelKind; action: ModelAction } | undefined;
   setPending: (value?: 'save' | { kind: ModelKind; action: ModelAction }) => void;
   deployProgress?: { message: string; state: LmStudioDeployProgress['state'] };
+  onDeployed: (kind: ModelKind, deployed: LmStudioDeployResult) => Promise<Settings>;
 }) {
   const [models, setModels] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
@@ -83,9 +96,13 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
         <div className="lm-model-actions">
           <button className="button" disabled={!!pending} onClick={() => void task('deploy', async () => {
             const deployed = await api.deployLmStudioModel(kind);
-            update({ baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey });
-            clearLists();
-            setReply(`${deployed.model} 已部署并加载，模型信息已自动填写。点击“保存配置”后生效。`);
+            try {
+              await onDeployed(kind, deployed);
+              clearLists();
+              setReply(`${deployed.model} 已部署并加载，模型信息已自动填写并保存。`);
+            } catch (cause) {
+              setError(`模型已部署，但自动保存失败：${errorText(cause)}`);
+            }
           }, true)}>{busy === 'deploy' ? <Loader2 size={15} className="spin"/> : <Download size={15}/>}部署 LM Studio 模型</button>
           <button className="button" disabled={!!pending} title="仅从 LM Studio 内存中卸载模型，不会删除已下载的模型文件" onClick={() => void task('stop', async () => {
             const stopped = await api.stopLmStudioModel(kind);
