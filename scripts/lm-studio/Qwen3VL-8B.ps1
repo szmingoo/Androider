@@ -1,14 +1,14 @@
 param(
     [ValidateRange(1, 262144)]
-    [int]$ContextLength = 16384,
+    [int]$ContextLength = 8192,
     [ValidateRange(1, 2147483647)]
     [int]$Parallel = 1,
     [ValidateRange(1, 2147483647)]
-    [int]$EvalBatchSize = 1024,
+    [int]$EvalBatchSize = 512,
     [ValidateRange(1, 2147483647)]
-    [int]$PhysicalBatchSize = 512,
+    [int]$PhysicalBatchSize = 256,
     [bool]$FlashAttention = $true,
-    [bool]$OffloadKvCacheToGpu = $true,
+    [bool]$OffloadKvCacheToGpu = $false,
     [ValidateRange(1, 65535)]
     [int]$Port = 1234,
     [ValidateSet('0.0.0.0', '127.0.0.1')]
