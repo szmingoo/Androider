@@ -12,11 +12,11 @@ const active = new Set<ModelKind>();
 
 export const lmStudioDeployModels = {
   vision: {
-    key: 'gemma-3-4b-it',
-    label: 'Gemma 3 4B Instruct',
-    downloadUrl: 'https://huggingface.co/lmstudio-community/gemma-3-4b-it-GGUF@q4_k_m',
-    script: 'gemma-3-4b.ps1',
-    fallback: /^gemma[-_.]?3[-_.]?4b/i,
+    key: 'qwen3-vl-8b-instruct',
+    label: 'Qwen3 VL 8B Instruct',
+    downloadUrl: 'https://huggingface.co/lmstudio-community/Qwen3-VL-8B-Instruct-GGUF@q4_k_m',
+    script: 'Qwen3VL-8B.ps1',
+    fallback: /^qwen3[-_.]?vl[-_.]?8b/i,
     vision: true
   },
   text: {
