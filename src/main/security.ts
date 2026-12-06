@@ -3,6 +3,7 @@ import fs, { openAsBlob } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Device, SecurityApk, SecurityConfig, SecurityFinding, SecurityScan, SecurityScanDetail, SecuritySeverity } from '../shared/types';
+import { chineseMobSF } from '../shared/mobsf-chinese';
 
 const validId = (id: string) => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const mobsfCategories = {
@@ -329,7 +330,12 @@ export class SecurityScanner {
   private html(record: SecurityScan, findings: SecurityFinding[]) {
     const title = 'APK 安全扫描报告';
     const riskLabel = (level: SecuritySeverity) => securitySeverityLabels[level];
-    const rows = findings.map(item => `<article><h3>${escape(riskLabel(item.severity))} · ${escape(item.title)}</h3><p>${escape(item.category)}</p><pre>${escape(item.description)}</pre><pre>${escape(item.evidence.join('\n'))}</pre><pre>${escape(item.references.join('\n'))}</pre></article>`).join('');
+    const rows = findings.map(item => {
+      const zh = chineseMobSF(item);
+      const evidence = (zh?.evidence.length ? zh.evidence : item.evidence).join('\n');
+      const references = (zh?.references.length ? zh.references : item.references).join('\n');
+      return `<article><h3>${escape(riskLabel(item.severity))} · ${escape(zh?.title || item.title)}</h3><p>${escape(item.category)}</p><pre>${escape(zh?.original || item.description || zh?.summary || '')}</pre>${evidence ? `<pre>${escape(evidence)}</pre>` : ''}${references ? `<pre>${escape(references)}</pre>` : ''}</article>`;
+    }).join('');
     const summary = `<p>${escape(record.fileName)} · ${escape(record.packageName)} · ${escape(record.versionName)}</p><p>APK MD5：${escape(record.hash)} · 开始时间：${escape(record.startedAt)}</p><p>以下为 MobSF 静态分析发现项。敏感权限、特征匹配与疑似密钥需结合业务确认；完整原始结果保存在 JSON 和 MobSF PDF 报告中。</p>`;
     const totals = Object.entries(record.counts).map(([key, count]) => `${riskLabel(key as SecuritySeverity)} ${count}`).join(' · ');
     const staticResults = record.staticError ? `<p>MobSF 静态分析失败。${escape(record.staticError)}</p>` : `<p>${totals}</p>${rows || '<p>报告中没有告警。</p>'}`;

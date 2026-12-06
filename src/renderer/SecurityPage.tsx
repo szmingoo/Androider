@@ -56,7 +56,7 @@ export function SecurityPage({ devices, devicesBusy, refreshDevices, preferredPa
   useEffect(() => { setPagination(1); }, [record?.id, search]);
   useEffect(() => { if (running && logs.current) logs.current.scrollTop = logs.current.scrollHeight; }, [record?.logs, running]);
   const findings = useMemo(() => (record?.findings || []).map(item => ({ item, chinese: chineseMobSF(item) }))
-    .filter(({ item, chinese }) => [item.title, item.description, item.category, ...item.evidence, chinese?.title, chinese?.summary].join(' ').toLowerCase().includes(search.toLowerCase())),
+    .filter(({ item, chinese }) => [item.title, item.description, item.category, ...item.evidence, ...item.references, chinese?.title, chinese?.summary, chinese?.original, ...(chinese?.evidence || []), ...(chinese?.references || [])].join(' ').toLowerCase().includes(search.toLowerCase())),
   [record?.findings, search]);
   const metricCounts = useMemo(() => {
     const counts = Object.fromEntries(mobsfLevels.map(level => [level, record?.counts[level] ?? 0])) as Record<SecuritySeverity, number>;
@@ -124,9 +124,11 @@ export function SecurityPage({ devices, devicesBusy, refreshDevices, preferredPa
             {findings.slice((Math.min(pagination, pages) - 1) * 30, Math.min(pagination, pages) * 30).map(({ item, chinese }) => <details className="security-finding" key={record.id + item.id}>
             <summary><span className={`security-risk ${item.severity}`}>{severityLabels[item.severity]}</span><strong>{chinese?.title || item.title}</strong><small>{item.category}</small></summary>
             <div><pre>{chinese?.summary || item.description || '请结合下方证据及原始报告确认。'}</pre>
-              {chinese && <details className="mobsf-original"><summary>查看 MobSF 原文</summary><pre>{[item.title, item.description].filter(Boolean).join('\n\n')}</pre></details>}
-              {item.evidence.length > 0 && <><h4>位置与证据</h4><pre>{item.evidence.join('\n')}</pre></>}
-              {item.references.length > 0 && <><h4>参考信息</h4><pre>{item.references.join('\n')}</pre></>}
+              {chinese && <details className="mobsf-original"><summary>查看 MobSF 原文（中文）</summary><pre>{chinese.original}</pre>
+                {chinese.rawOriginal && <details className="mobsf-english"><summary>英文原文（供核对）</summary><pre>{chinese.rawOriginal}</pre></details>}
+              </details>}
+              {(chinese?.evidence.length ? chinese.evidence : item.evidence).length > 0 && <><h4>位置与证据</h4><pre>{(chinese?.evidence.length ? chinese.evidence : item.evidence).join('\n')}</pre></>}
+              {(chinese?.references.length ? chinese.references : item.references).length > 0 && <><h4>参考信息</h4><pre>{(chinese?.references.length ? chinese.references : item.references).join('\n')}</pre></>}
             </div>
             </details>)}
             {!findings.length && <div className="security-no-findings">没有符合筛选条件的检查项</div>}

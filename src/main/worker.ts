@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { packageDisplay, screenshot } from './adb';
+import { launchAndroidApp, packageDisplay, physicalDisplayToken, screenshot } from './adb';
 import { redact } from './domain';
 import { createMiniCpmClient, executeMiniCpmSteps } from './minicpm';
 import { captureUiSnapshot } from './android-ui';
@@ -11,10 +11,15 @@ import type { RegressionStep } from '../shared/regression';
 
 process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; adbPath: string; reportDir: string; yaml?: string; yamlLaunch?: string }) => {
   const { testCase, settings, deviceId, adbPath, reportDir, yaml, yamlLaunch } = input;
+  const launchPackage = yaml !== undefined ? yamlLaunch : settings.packageName;
   let agent: Awaited<ReturnType<typeof import('@midscene/android').agentFromAdbDevice>> | undefined;
   let error: string | undefined;
   let report: string | undefined;
   let screenshotFile: string | undefined;
+  // MuMu 多开时每个实例是独立 display，默认截图/点击只落在 display 0（桌面）。
+  // 先启动应用并探测其窗口所在屏，再让 Midscene 把整个执行过程定向到该屏。
+  let displayIndex: number | undefined;
+  let displayToken: string | undefined;
   const log = (message: string) => process.send?.({ type: 'log', message });
   let currentProgress: CaseProgress = { phase: 'preparing', message: '正在初始化执行环境…' };
   const progress = (update: Partial<CaseProgress>) => {
@@ -30,6 +35,23 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
     const gemma = usesGemmaVisionAdapter(model);
     const family = midsceneModelFamily(model);
     process.env.MIDSCENE_RUN_DIR = reportDir;
+    if (launchPackage) {
+      phase('launching', `正在启动应用 ${launchPackage}`);
+      log(`启动应用 ${launchPackage}`);
+      await launchAndroidApp(adbPath, deviceId, launchPackage);
+      // 应用窗口注册有延迟；MuMu 多开时它常在 display 2/3 等非默认屏。
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const found = await packageDisplay(adbPath, deviceId, launchPackage, true);
+        if (found !== undefined) { displayIndex = found > 0 ? found : undefined; break; }
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      if (displayIndex) {
+        displayToken = await physicalDisplayToken(adbPath, deviceId, displayIndex);
+        // yadb 无法定向非默认屏（中文输入会落到桌面）；MuMu 的 input -d text 支持中文。
+        process.env.MIDSCENE_ANDROID_IME_STRATEGY = 'adb';
+        log(`应用运行在 display ${displayIndex}，截图与点击将定位到该屏幕。`);
+      } else log('应用位于默认屏或未探测到窗口，继续使用默认屏执行。');
+    }
     const adbServerPort = process.env.ANDROID_ADB_SERVER_PORT;
     const { agentFromAdbDevice } = await import('@midscene/android');
     log('正在创建 Midscene Android Agent…');
@@ -37,6 +59,8 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
     agent = await agentFromAdbDevice(deviceId, {
       androidAdbPath: adbPath,
       ...(adbServerPort ? { remoteAdbPort: Number(adbServerPort), remoteAdbHost: process.env.ANDROID_ADB_SERVER_HOST || '127.0.0.1' } : {}),
+      // Midscene 会用 input -d 发送点击/滑动，并用物理 display ID 截图。
+      ...(displayIndex ? { displayId: displayIndex, usePhysicalDisplayIdForScreenshot: true } : {}),
       generateReport: true, outputFormat: 'single-html', autoPrintReportMsg: false,
       reportFileName: `case-${testCase.id}`, cache: false,
       exposeRunAdbShellAction: yaml !== undefined || !miniCpm,
@@ -84,24 +108,16 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
         process.send?.({ type: 'regression-steps', steps });
         return writeReport(record);
       };
-      if (yamlLaunch) {
-        phase('launching', '正在启动脚本指定的应用…');
-        await agent.launch(yamlLaunch);
-      }
       phase('executing', '正在回放 YAML 脚本…');
-      // MuMu 多开时应用常不在 display 0；探测应用所在屏，让 input 命令打到应用而非桌面。
-      const displayIndex = yamlLaunch ? await packageDisplay(adbPath, deviceId, yamlLaunch) : undefined;
       let target = { width: 0, height: 0 };
       if (yaml.includes('androider-screen:')) {
-        const frame = await screenshot(adbPath, deviceId);
+        const frame = await screenshot(adbPath, deviceId, displayToken);
         target = { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) };
       }
       const playback = playbackRegressionGestures(yaml, target, displayIndex);
-      if (displayIndex && displayIndex > 0) log(`回放操作已定向到应用所在屏幕 display ${displayIndex}。`);
       await agent.runYaml(playback);
     } else {
       await agent.recordToReport('用例名称', { content: testCase.name || `用例 ${testCase.id}` });
-      if (settings.packageName) { phase('launching', `正在启动应用 ${settings.packageName}`); log(`启动应用 ${settings.packageName}`); await agent.launch(settings.packageName); }
       phase('executing', '正在执行操作步骤');
       log('执行操作步骤');
       if (miniCpm) await executeMiniCpmSteps(agent, settings, testCase.steps, log, captureUi, (step, totalSteps, message) => progress({ step, totalSteps, message }));
@@ -115,7 +131,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
   finally {
     phase('finishing', '正在保存截图和执行报告…');
     try {
-      const buffer = await screenshot(adbPath, deviceId);
+      const buffer = await screenshot(adbPath, deviceId, displayToken);
       screenshotFile = path.join(reportDir, `case-${testCase.id}.png`);
       await fs.writeFile(screenshotFile, buffer);
     } catch (cause: any) { log(`未保存截图：${cause.message}`); }

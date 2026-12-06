@@ -96,7 +96,8 @@
 .visual-form footer>span{font-size:12px;color:#675777}
 .visual-result-title{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}
 .visual-result-title h2{font-size:16px}
-.visual-result-title p,.visual-method{margin-top:8px;color:#706079;font-size:12px}
+.visual-result-title p{margin-top:8px;color:#706079;font-size:12px}
+.visual-method{margin:10px 0 16px;color:#706079;font-size:12px;line-height:1.7}
 .visual-result-title p{overflow-wrap:anywhere}
 .visual-result-title strong{background:#f2edff;border-radius:6px;padding:8px 12px;color:#6545ab;font-size:13px}
 .visual-frame-link{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 14px;padding:9px 12px;border:1px solid #e8dff1;border-radius:7px;background:#fbf9fe;font-size:11px;color:#8a779a}
@@ -134,6 +135,8 @@
 @media(max-width:1250px){.installation-actions{grid-template-columns:1fr}}
 .mobsf-original{margin:8px 0 11px;font-size:12px}
 .mobsf-original summary{color:#694296;cursor:pointer;display:list-item!important;padding:0!important}
+.mobsf-english{margin:8px 0 0 12px;font-size:11px}
+.mobsf-english summary{color:#8b72a5;cursor:pointer;display:list-item!important;padding:0!important}
 .security-test-config .security-service-summary{margin:0 0 20px}
 .security-test-config>header .security-status{margin-left:auto}
 .security-passive-rule{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0;border-top:1px solid #eee7f5;color:#75578a;font-size:12px}

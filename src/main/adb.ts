@@ -263,22 +263,24 @@ export function parseFocusedDisplay(windowDump: string): number | undefined {
 
 // 按包名定位应用窗口所在 display。MuMu 多开时应用常不在 display 0，
 // 而 mCurrentFocus 可能为空，imeInputTarget 行仍会把包名与 display 绑定。
-export function parsePackageDisplay(windowDump: string, packageName: string): number | undefined {
+// includeZero=true 时 display 0 也返回（0 表示应用就在默认屏，无需 -d）。
+export function parsePackageDisplay(windowDump: string, packageName: string, includeZero = false): number | undefined {
   if (!packageName || !/^[\w.]+$/.test(packageName)) return undefined;
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const windowRef = new RegExp(`Window\\{[^}]*\\b${escaped}/[^}]*\\}`);
+  const valid = (index: number) => Number.isInteger(index) && (includeZero ? index >= 0 : index > 0);
   // 首选 imeInputTarget/imeControlTarget：一行内同时给出 display 号与窗口包名。
   const ime = new RegExp(`ime(?:Input|Control)Target\\s+in\\s+display#\\s+(\\d+)\\s+${windowRef.source}`, 'g');
   for (const match of windowDump.matchAll(ime)) {
     const index = Number(match[1]);
-    if (Number.isInteger(index) && index > 0) return index;
+    if (valid(index)) return index;
   }
   // 回退：按 display 段落扫描，段落内出现目标包名的窗口即取该段 display 号。
   let index: number | undefined;
   for (const line of windowDump.split(/\r?\n/)) {
     const heading = /^\s*displayId=(\d+)\s*$/.exec(line);
     if (heading) { index = Number(heading[1]); continue; }
-    if (index !== undefined && index > 0 && windowRef.test(line)) return index;
+    if (index !== undefined && valid(index) && windowRef.test(line)) return index;
   }
   return undefined;
 }
@@ -306,11 +308,33 @@ export async function activeDisplay(adbPath: string, deviceId: string): Promise<
 }
 
 // 探测目标应用所在 display 序号（供 input -d 使用）。返回 undefined 表示回退到默认屏。
-export async function packageDisplay(adbPath: string, deviceId: string, packageName: string): Promise<number | undefined> {
+export async function packageDisplay(adbPath: string, deviceId: string, packageName: string, includeZero = false): Promise<number | undefined> {
   try {
     const windows = await adbCommand(adbPath, ['-s', deviceId, 'shell', 'dumpsys', 'window'], 6000);
-    return parsePackageDisplay(windows, packageName);
+    return parsePackageDisplay(windows, packageName, includeZero);
   } catch { return undefined; }
+}
+
+// 从 dumpsys display 取 logical display 对应的物理 ID：MuMu 的 screencap -d 只认物理 ID。
+export async function physicalDisplayToken(adbPath: string, deviceId: string, displayIndex: number): Promise<string | undefined> {
+  try {
+    const dump = await adbCommand(adbPath, ['-s', deviceId, 'shell', 'dumpsys', 'display'], 6000);
+    return parseDisplayTokens(dump).get(displayIndex);
+  } catch { return undefined; }
+}
+
+// 用系统启动器 Activity 打开应用。与 agent.launch 一样传包名，但先启动可让我们
+// 在 Midscene 创建 Agent 前探测应用实际落在哪个 display（MuMu 多开时通常不是 display 0）。
+export async function launchAndroidApp(adbPath: string, deviceId: string, packageName: string): Promise<void> {
+  if (!packageName || packageName.length > 255 || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(packageName)) throw new Error('应用包名无效。');
+  let component: string | undefined;
+  try {
+    const resolved = await adbCommand(adbPath, ['-s', deviceId, 'shell', 'cmd', 'package', 'resolve-activity', '--brief', packageName]);
+    component = resolved.split(/\r?\n/).map(line => line.trim())
+      .find(line => /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(line));
+  } catch { /* 旧设备不支持 resolve-activity 时回退到 monkey。 */ }
+  if (component) await adbCommand(adbPath, ['-s', deviceId, 'shell', 'am', 'start', '-n', component]);
+  else await adbCommand(adbPath, ['-s', deviceId, 'shell', 'monkey', '-p', packageName, '-c', 'android.intent.category.LAUNCHER', '1']);
 }
 
 export function screenshotArgs(deviceId: string, displayToken?: string): string[] {

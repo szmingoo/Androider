@@ -75,6 +75,13 @@ test('parsePackageDisplay 回退按 display 段落定位目标窗口', () => {
   assert.equal(parsePackageDisplay(dump, 'com.androider.testlab'), 7);
 });
 
+test('parsePackageDisplay 的 includeZero 能区分默认屏与未找到窗口', () => {
+  const defaultScreen = `  imeInputTarget in display# 0 Window{111 u0 com.androider.testlab/.MainActivity}`;
+  assert.equal(parsePackageDisplay(defaultScreen, 'com.androider.testlab'), undefined);
+  assert.equal(parsePackageDisplay(defaultScreen, 'com.androider.testlab', true), 0);
+  assert.equal(parsePackageDisplay(imeWindowDump, 'com.other.app', true), undefined);
+});
+
 test('screenshotArgs 仅在指定 display 时追加 -d，且忽略非法 token', () => {
   assert.deepEqual(screenshotArgs('127.0.0.1:16384'), ['-s', '127.0.0.1:16384', 'exec-out', 'screencap -p 2>/dev/null']);
   assert.deepEqual(screenshotArgs('127.0.0.1:16384', '4619827203584079877'), ['-s', '127.0.0.1:16384', 'exec-out', 'screencap -p -d 4619827203584079877 2>/dev/null']);
