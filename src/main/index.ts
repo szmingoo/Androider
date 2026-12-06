@@ -11,7 +11,7 @@ import { PerformanceMonitor } from './performance';
 import { StabilityRunner, validateStabilityOptions } from './stability';
 import { StabilityLoops, validateStabilityLoop } from './stability-loop';
 import { renderStabilityLoopReport } from './stability-loop-report';
-import type { StabilityLoopInput } from '../shared/stability-loop';
+import { loopNativeReportLabel, type StabilityLoopInput } from '../shared/stability-loop';
 import { StabilityRules } from './stability-rules';
 import { SecurityScanner } from './security';
 import { SecurityConfiguration } from './security-config';
@@ -364,6 +364,23 @@ function registerIpc() {
     if (selected.canceled || !selected.filePath) return;
     const html = renderStabilityLoopReport(record, stabilityLoops.performanceFor(id), index => stabilityLoops.evidence(id, index));
     await fs.promises.writeFile(selected.filePath, html, 'utf8');
+  });
+  handle('stability-loop:native-report', async id => {
+    const record = stabilityLoops.get(id);
+    if (record.status === 'running') throw new Error('测试停止或结束后即可导出报告。');
+    const name = loopNativeReportLabel(record);
+    let source: string;
+    if (record.mode === 'kea2') {
+      if (!record.kea2SessionId) throw new Error('Kea2 报告尚未生成。');
+      source = stabilityRunner.reportFile(record.kea2SessionId, true);
+    } else {
+      if (!record.midsceneReport) throw new Error('Midscene 报告尚未生成。');
+      source = path.join(stabilityLoops.folder(id), record.midsceneReport);
+      if (!fs.existsSync(source)) throw new Error('Midscene 报告尚未生成。');
+    }
+    const selected = await dialog.showSaveDialog(win, { title: `导出${name}`, defaultPath: `稳定性测试-${record.mode === 'kea2' ? 'Kea2' : 'Midscene'}-${record.id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
+    if (selected.canceled || !selected.filePath) return;
+    await fs.promises.copyFile(source, selected.filePath);
   });
   handle('state', snapshot);
   handle('figma:connection', includeToken => figmaConfiguration.state(includeToken === true));
@@ -807,6 +824,7 @@ else {
           ruleName: result.options.script?.name, loginStatus: result.loginResult?.status, endReason: result.endReason, figmaCoverage: result.figmaCoverage };
         const failed = result.status === 'failed' || result.crashCount > 0 || result.anrCount > 0 || result.ruleFailures > 0 || result.ruleErrors > 0;
         return { status: failed ? 'failed' : result.status === 'completed' ? 'passed' : 'cancelled', steps: [], exploration,
+          sessionId: session.id, nativeReportReady: fs.existsSync(path.join(stabilityRunner.folder(session.id), `res_${session.id}`, 'bug_report.html')),
           message: result.error || (failed ? 'Kea2 发现崩溃、ANR 或规则失败。' : 'Kea2 已结束，已保存探索结果。'), logs: stabilityRunner.read(session.id).logs };
       } finally { signal.removeEventListener('abort', abort); }
     });

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { launchAndroidApp, packageDisplay, physicalDisplayToken, screenshot } from './adb';
+import { adbCommand, launchAndroidApp, packageDisplay, physicalDisplayToken, screenshot } from './adb';
 import { redact } from './domain';
 import { createMiniCpmClient, executeMiniCpmSteps } from './minicpm';
 import { captureUiSnapshot } from './android-ui';
@@ -9,8 +9,8 @@ import { usesMiniCpmAdapter, usesGemmaVisionAdapter, midsceneModelFamily } from 
 import type { CaseProgress, Settings, TestCase } from '../shared/types';
 import type { RegressionStep } from '../shared/regression';
 
-process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; adbPath: string; reportDir: string; yaml?: string; yamlLaunch?: string }) => {
-  const { testCase, settings, deviceId, adbPath, reportDir, yaml, yamlLaunch } = input;
+process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; adbPath: string; reportDir: string; yaml?: string; yamlLaunch?: string; resetScroll?: boolean }) => {
+  const { testCase, settings, deviceId, adbPath, reportDir, yaml, yamlLaunch, resetScroll } = input;
   const launchPackage = yaml !== undefined ? yamlLaunch : settings.packageName;
   let agent: Awaited<ReturnType<typeof import('@midscene/android').agentFromAdbDevice>> | undefined;
   let error: string | undefined;
@@ -20,6 +20,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
   // 先启动应用并探测其窗口所在屏，再让 Midscene 把整个执行过程定向到该屏。
   let displayIndex: number | undefined;
   let displayToken: string | undefined;
+  let probePackage: string | undefined;
   const log = (message: string) => process.send?.({ type: 'log', message });
   let currentProgress: CaseProgress = { phase: 'preparing', message: '正在初始化执行环境…' };
   const progress = (update: Partial<CaseProgress>) => {
@@ -39,9 +40,13 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
       phase('launching', `正在启动应用 ${launchPackage}`);
       log(`启动应用 ${launchPackage}`);
       await launchAndroidApp(adbPath, deviceId, launchPackage);
+    }
+    // 每一轮都要探测：脚本后续轮次不再 launch，但应用仍可能停在其他 MuMu display。
+    probePackage = launchPackage || (yaml !== undefined ? settings.packageName : undefined);
+    if (probePackage) {
       // 应用窗口注册有延迟；MuMu 多开时它常在 display 2/3 等非默认屏。
       for (let attempt = 0; attempt < 10; attempt++) {
-        const found = await packageDisplay(adbPath, deviceId, launchPackage, true);
+        const found = await packageDisplay(adbPath, deviceId, probePackage, true);
         if (found !== undefined) { displayIndex = found > 0 ? found : undefined; break; }
         await new Promise(resolve => setTimeout(resolve, 500));
       }
@@ -113,6 +118,22 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
       if (yaml.includes('androider-screen:')) {
         const frame = await screenshot(adbPath, deviceId, displayToken);
         target = { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) };
+      }
+      if (resetScroll) {
+        // 录制时页面通常在顶部；循环回放前先滚回顶部，否则上一轮残留的滚动位置
+        // 会让录制的绝对坐标落在空白处，看起来像"没有操作"。
+        if (!target.width || !target.height) {
+          const frame = await screenshot(adbPath, deviceId, displayToken);
+          target = { width: frame.readUInt32BE(16), height: frame.readUInt32BE(20) };
+        }
+        const x = Math.round(target.width / 2), from = Math.round(target.height * 0.2), to = Math.round(target.height * 0.85);
+        try {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            await adbCommand(adbPath, ['-s', deviceId, 'shell', 'input', ...(displayIndex ? ['-d', String(displayIndex)] : []),
+              'swipe', String(x), String(from), String(x), String(to), '300'], 8000);
+          }
+          log('回放前已将应用页面滚动到顶部。');
+        } catch (cause: any) { log(`回放前回顶失败，按原页面继续：${cause.message}`); }
       }
       const playback = playbackRegressionGestures(yaml, target, displayIndex);
       await agent.runYaml(playback);

@@ -62,6 +62,10 @@ export interface StabilityLoopRecord extends Omit<StabilityLoopInput, 'kea2'> {
   currentRound?: number;
   message: string;
   results: StabilityLoopRound[];
+  // 录制脚本首轮的 Midscene 报告（保存在循环目录内），或 Kea2 探索对应的稳定性会话。
+  midsceneReport?: string;
+  kea2SessionId?: string;
+  nativeReportReady?: boolean;
 }
 
 export interface StabilityLoopEvidence {
@@ -78,6 +82,9 @@ export interface StabilityRenderingSample {
 
 export const loopStatus = { running: '测试中', completed: '已完成', failed: '失败', stopped: '已停止' };
 export const loopLoginStatus: Readonly<Record<string, string>> = { submitted: '已登录', skipped: '已跳过', failed: '失败', error: '失败' };
+export function loopNativeReportLabel(record: Pick<StabilityLoopRecord, 'mode'>) {
+  return record.mode === 'kea2' ? 'Kea2 报告' : 'Midscene 报告';
+}
 
 export function loopProgressMessage(record: StabilityLoopRecord) {
   if (record.mode === 'script') return record.message;

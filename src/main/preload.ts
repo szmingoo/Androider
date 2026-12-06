@@ -120,6 +120,7 @@ const api: Api = {
   stabilityLoopPerformance: id => ipcRenderer.invoke('stability-loop:performance', id),
   stabilityLoopEvidence: (id, round) => ipcRenderer.invoke('stability-loop:evidence', id, round),
   stabilityLoopReport: id => ipcRenderer.invoke('stability-loop:report', id),
+  stabilityLoopNativeReport: id => ipcRenderer.invoke('stability-loop:native-report', id),
   stabilityRead: id => ipcRenderer.invoke('stability:read', id),
   stabilityStart: (id, packageName, options) => ipcRenderer.invoke('stability:start', id, packageName, options),
   stabilityStop: id => ipcRenderer.invoke('stability:stop', id),

@@ -20,6 +20,8 @@ fs.writeFileSync(path.join(recording, 'recordings.json'), JSON.stringify({ rows:
 
 const worker = path.join(dataPath, 'worker-fixture.cjs');
 fs.writeFileSync(worker, `
+  const fs = require('node:fs');
+  const path = require('node:path');
   process.on('message', input => {
     const start = Date.now(), fail = process.env.LOOP_FIXTURE_FAIL === '1';
     setTimeout(() => {
@@ -27,7 +29,10 @@ fs.writeFileSync(worker, `
         {index:1, task:'Fixture task', name:'开始动作', status:'passed', startedAt:new Date(start).toISOString(), endedAt:new Date(start+120).toISOString()},
         {index:2, task:'Fixture task', name:'完成检查', status:fail ? 'failed' : 'passed', startedAt:new Date(start+120).toISOString(), endedAt:new Date(start+400).toISOString()}
       ]});
-      process.send({type:'result', status:fail ? 'failed' : 'passed', error:fail ? 'Fixture assertion failed' : undefined}, () => process.exit(0));
+      const report = path.join(process.cwd(), 'report', 'case-0.html');
+      fs.mkdirSync(path.dirname(report), { recursive: true });
+      fs.writeFileSync(report, '<html>Fixture Midscene</html>');
+      process.send({type:'result', status:fail ? 'failed' : 'passed', error:fail ? 'Fixture assertion failed' : undefined, report}, () => process.exit(0));
     }, 750);
   });`);
 const kea = path.join(dataPath, 'kea-fixture.cjs');
@@ -55,6 +60,9 @@ fs.writeFileSync(kea, `
       return;
     }
     emit({ loginResult: { status: 'submitted' } });
+    const nativeDir = path.join(config.directory, 'res_' + config.id);
+    fs.mkdirSync(nativeDir, { recursive: true });
+    fs.writeFileSync(path.join(nativeDir, 'bug_report.html'), '<html>Fixture Kea2</html>');
     emit({ phase: 'running' });
     console.log('Sending monkeyEvent (25)');
     if (process.env.LOOP_FIXTURE_ISSUE === '1') {
@@ -149,6 +157,8 @@ try {
   const result = (await page.evaluate(() => window.api.stabilityLoopList()))[0];
   assert.deepEqual(result.results.map(round => round.pssMb), [110, 120, 130, 140]);
   assert(result.results.every(round => round.rssMb > round.pssMb && round.ussMb > 0 && round.timingMs === 400));
+  assert.equal(result.midsceneReport, 'midscene-report.html');
+  assert.equal(result.nativeReportReady, true);
   assert.deepEqual(await app.evaluate(() => globalThis.loopFixture.launches), [packageName, null, null, null]);
   await page.getByText('疑似泄漏', { exact: true }).waitFor();
   for (const title of ['应用 CPU 占用率', '应用内存占用率', 'PSS 内存', 'RSS 内存', 'USS 内存']) await page.getByRole('img', { name: `${title}波动图`, exact: true }).waitFor();
@@ -172,6 +182,9 @@ try {
   assert.match(report, /疑似泄漏/);
   assert.match(report, /RSS 峰值/);
   assert.match(report, /aria-label="USS 内存"/);
+  await page.getByRole('button', { name: 'Midscene 报告', exact: true }).click();
+  await page.getByRole('button', { name: 'Midscene 报告', exact: true }).and(page.locator('button:enabled')).waitFor();
+  assert.match(fs.readFileSync(path.join(dataPath, `稳定性测试-Midscene-${result.id.slice(0, 8)}.html`), 'utf8'), /Fixture Midscene/);
 
   await app.evaluate(() => { globalThis.loopFixture.fail = true; });
   await page.getByRole('button', { name: '开始测试', exact: true }).click();
@@ -216,7 +229,12 @@ try {
   assert.equal(stopped.status, 'stopped');
   assert.equal(stopped.currentRound, undefined);
   assert.equal(stopped.results[0].exploration.loginStatus, 'submitted');
+  assert.equal(stopped.nativeReportReady, true);
+  assert(stopped.kea2SessionId);
   assert.equal(await app.evaluate(() => globalThis.loopFixture.screenshots), priorScreenshots);
+  await explorationDetail.getByRole('button', { name: 'Kea2 报告', exact: true }).click();
+  await explorationDetail.getByRole('button', { name: 'Kea2 报告', exact: true }).and(page.locator('button:enabled')).waitFor();
+  assert.match(fs.readFileSync(path.join(dataPath, `稳定性测试-Kea2-${stopped.id.slice(0, 8)}.html`), 'utf8'), /Fixture Kea2/);
   await explorationDetail.getByRole('button', { name: '导出报告', exact: true }).click();
   await explorationDetail.getByRole('button', { name: '导出报告', exact: true }).and(page.locator('button:enabled')).waitFor();
   const keaReport = fs.readFileSync(path.join(dataPath, `稳定性测试-${stopped.id.slice(0, 8)}.html`), 'utf8');
@@ -224,6 +242,10 @@ try {
   assert.doesNotMatch(keaReport, /完成轮数|失败轮次|轮末等待|<th>轮次|关键步骤 P95|核心流程成功率|fixture-login-password/);
   await page.getByRole('button', { name: '历史记录', exact: true }).click();
   assert.equal(await page.locator('.visual-history-table tbody tr').count(), 3);
+  const historyRows = page.locator('.visual-history-table tbody tr');
+  assert.equal(await historyRows.first().getByRole('button', { name: 'Kea2 报告', exact: true }).count(), 1);
+  assert.equal(await historyRows.first().getByRole('button', { name: 'Midscene 报告', exact: true }).count(), 0);
+  assert.equal(await historyRows.last().getByRole('button', { name: 'Midscene 报告', exact: true }).count(), 1);
   await page.getByRole('button', { name: '返回稳定性测试', exact: true }).click();
   await app.evaluate(() => {
     const timeout = AbortSignal.timeout;

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ChevronLeft, Download, History, Play, Square } from 'lucide-react';
 import type { Device, InstalledApplication, PerformanceSession } from '../shared/types';
 import type { RegressionRow } from '../shared/regression';
-import { explorationLeakRule, explorationMemory, leakRule, loopLoginStatus, loopProgressMessage, loopStatus, loopTiming, summarizeLoop, summarizeLoopEvents, type StabilityLoopEvidence, type StabilityLoopInput, type StabilityLoopRecord } from '../shared/stability-loop';
+import { explorationLeakRule, explorationMemory, leakRule, loopLoginStatus, loopNativeReportLabel, loopProgressMessage, loopStatus, loopTiming, summarizeLoop, summarizeLoopEvents, type StabilityLoopEvidence, type StabilityLoopInput, type StabilityLoopRecord } from '../shared/stability-loop';
 import { explorationEndLabels, validExplorationLogin } from '../shared/exploration';
 import { selectedDeviceIds } from '../shared/devices';
 import { PackagePicker } from './PackagePicker';
@@ -85,6 +85,7 @@ export function StabilityLoopPage({ devices, preferredDevices, preferredPackage,
     setRecords(previous => [started, ...previous.filter(item => item.id !== started.id)]);
   });
   const exportReport = (id: string) => void action(() => api.stabilityLoopReport(id));
+  const exportNative = (id: string) => void action(() => api.stabilityLoopNativeReport(id));
 
   return <>
     <div className="page-heading"><div><h1>稳定性测试</h1><p>循环回放或使用 Kea2 探索，持续记录应用的 CPU 和内存。</p></div>
@@ -126,12 +127,12 @@ export function StabilityLoopPage({ devices, preferredDevices, preferredPackage,
       </footer>
     </section>}
     {error && <p className="error-banner" role="alert">{error}</p>}
-    {history && <section className="config-card visual-history"><header><h2>历史记录</h2></header>{records.length ? <div className="visual-history-table"><table><thead><tr><th>开始时间</th><th>应用</th><th>运行方式</th><th>状态</th><th>操作</th></tr></thead><tbody>{records.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}><td>{new Date(item.startedAt).toLocaleString('zh-CN')}</td><td>{item.packageName}</td><td>{item.scriptName}</td><td>{loopStatus[item.status]}</td><td><div className="button-group"><button className="button" onClick={() => setSelected(item.id)}>查看详情</button><button className="button" disabled={item.status === 'running' || pending} onClick={() => exportReport(item.id)}><Download size={14}/>导出报告</button></div></td></tr>)}</tbody></table></div> : <p>暂无稳定性测试记录。</p>}</section>}
-    {record && <LoopDetail key={record.id} record={record} onExport={() => exportReport(record.id)} disabled={pending}/>}
+    {history && <section className="config-card visual-history"><header><h2>历史记录</h2></header>{records.length ? <div className="visual-history-table"><table><thead><tr><th>开始时间</th><th>应用</th><th>运行方式</th><th>状态</th><th>操作</th></tr></thead><tbody>{records.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}><td>{new Date(item.startedAt).toLocaleString('zh-CN')}</td><td>{item.packageName}</td><td>{item.scriptName}</td><td>{loopStatus[item.status]}</td><td><div className="button-group"><button className="button" onClick={() => setSelected(item.id)}>查看详情</button><button className="button" disabled={item.status === 'running' || pending} onClick={() => exportReport(item.id)}><Download size={14}/>导出报告</button><button className="button" disabled={item.status === 'running' || pending || !item.nativeReportReady} onClick={() => exportNative(item.id)}><Download size={14}/>{loopNativeReportLabel(item)}</button></div></td></tr>)}</tbody></table></div> : <p>暂无稳定性测试记录。</p>}</section>}
+    {record && <LoopDetail key={record.id} record={record} onExport={() => exportReport(record.id)} onNativeExport={() => exportNative(record.id)} disabled={pending}/>}
   </>;
 }
 
-function LoopDetail({ record, onExport, disabled }: { record: StabilityLoopRecord; onExport: () => void; disabled: boolean }) {
+function LoopDetail({ record, onExport, onNativeExport, disabled }: { record: StabilityLoopRecord; onExport: () => void; onNativeExport: () => void; disabled: boolean }) {
   const [performance, setPerformance] = useState<PerformanceSession>();
   const [evidence, setEvidence] = useState<StabilityLoopEvidence & { index: number; error?: string }>();
   useEffect(() => {
@@ -161,7 +162,7 @@ function LoopDetail({ record, onExport, disabled }: { record: StabilityLoopRecor
   }
   return <section className="config-card visual-result" aria-label="稳定性测试详情">
     <div className="visual-result-title"><div><h2>{record.scriptName} · {loopStatus[record.status]}</h2><p>{record.deviceLabel} · {record.packageName}</p></div>
-      <button className="button" disabled={disabled || record.status === 'running'} onClick={onExport}><Download size={15}/>导出报告</button></div>
+      <div className="button-group"><button className="button" disabled={disabled || record.status === 'running'} onClick={onExport}><Download size={15}/>导出报告</button><button className="button" disabled={disabled || record.status === 'running' || !record.nativeReportReady} onClick={onNativeExport}><Download size={15}/>{loopNativeReportLabel(record)}</button></div></div>
     <p role="status">{loopProgressMessage(record)}</p>
     <div className="run-stats loop-metrics">
       <div><span>异常重启</span><strong>{record.events ? events.restarts : '—'}</strong></div>

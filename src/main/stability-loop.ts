@@ -34,7 +34,7 @@ export function validateStabilityLoop(input: StabilityLoopInput) {
   if (input.mode === 'kea2' && timing) throw new Error('计时区间需要使用录制脚本。');
 }
 
-type ExplorationOutcome = PlaybackResult & { exploration: NonNullable<StabilityLoopRound['exploration']>; logs: string[] };
+type ExplorationOutcome = PlaybackResult & { exploration: NonNullable<StabilityLoopRound['exploration']>; logs: string[]; sessionId?: string; nativeReportReady?: boolean };
 
 export class StabilityLoops {
   private root: string;
@@ -117,6 +117,7 @@ export class StabilityLoops {
   }
 
   private directory(record: StabilityLoopRecord) { return path.join(this.root, record.id); }
+  folder(id: string) { return path.join(this.root, this.get(id).id); }
   private save(record: StabilityLoopRecord) { atomicWrite(path.join(this.directory(record), 'run.json'), JSON.stringify(record)); }
 
   private async run(record: StabilityLoopRecord, manual: AbortSignal, settings: Settings,
@@ -207,13 +208,23 @@ export class StabilityLoops {
           onPhase: phase => { record.message = phase === 'login' ? '正在自动登录被测应用…' : '正在运行 Kea2 探索…'; }
         }) : await executeRegression({ adbPath: this.adbPath, workerPath: this.workerPath, name: record.scriptName,
           deviceId: record.deviceId, settings, yaml: playback, launch: index === 1 ? record.packageName : undefined,
-          reportDir, signal });
+          resetScroll: true, reportDir, signal });
         const round: StabilityLoopRound = { index, status: outcome.status, durationMs: Date.now() - started, message: errorText(outcome.message) };
         if ('exploration' in outcome) {
-          round.exploration = (outcome as ExplorationOutcome).exploration;
+          const explorationOutcome = outcome as ExplorationOutcome;
+          round.exploration = explorationOutcome.exploration;
+          if (explorationOutcome.sessionId) record.kea2SessionId = explorationOutcome.sessionId;
+          if (explorationOutcome.nativeReportReady !== undefined) record.nativeReportReady = explorationOutcome.nativeReportReady;
           await Promise.all(captures);
           if (issueScreenshots.length) round.issueScreenshots = issueScreenshots;
+        } else if (!record.midsceneReport && outcome.report && fs.existsSync(outcome.report) && path.resolve(outcome.report).startsWith(path.resolve(reportDir) + path.sep)) {
+          // 回放报告会被下一轮覆盖，保留首轮报告供「Midscene 报告」导出。
+          const kept = 'midscene-report.html';
+          await fs.promises.copyFile(outcome.report, path.join(this.directory(record), kept));
+          record.midsceneReport = kept;
+          record.nativeReportReady = true;
         }
+        await this.save(record);
         record.results.push(round);
         if (exploring && outcome.status === 'failed') {
           await this.saveFailure(record, round, reportDir, secrets, (outcome as ExplorationOutcome).logs);

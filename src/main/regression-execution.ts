@@ -13,7 +13,7 @@ export type PlaybackResult = { status: 'passed' | 'failed' | 'cancelled'; messag
 
 export async function executeRegression(input: {
   workerPath: string; adbPath: string; reportDir: string; name: string; deviceId: string;
-  settings: Settings; yaml: string; launch?: string; signal: AbortSignal; progress?: (message: string) => void;
+  settings: Settings; yaml: string; launch?: string; resetScroll?: boolean; signal: AbortSignal; progress?: (message: string) => void;
 }): Promise<PlaybackResult> {
   const { signal, settings, reportDir } = input;
   await mkdir(reportDir, { recursive: true });
@@ -41,7 +41,7 @@ export async function executeRegression(input: {
       resolve({ status, message, steps, report: result?.report });
     });
     child.send({ testCase: { id: 0, name: input.name, steps: '', expected: '' }, settings, deviceId: input.deviceId,
-      adbPath: input.adbPath, reportDir, yaml: input.yaml, yamlLaunch: input.launch }, error => {
+      adbPath: input.adbPath, reportDir, yaml: input.yaml, yamlLaunch: input.launch, resetScroll: input.resetScroll }, error => {
       if (error) { failure ||= error.message; kill(child); }
     });
   });
