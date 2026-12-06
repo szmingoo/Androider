@@ -187,7 +187,6 @@ npm run test:ui
 npm run test:stability
 npm run test:stability:recovery
 node tests/database-smoke.mjs
-npm run pack
 ```
 
 `test:ui` 包括真实 MuMu 设备发现与截图检查，需要先启动实例。数据库集成测试需要本机 Docker 测试库，会创建并清理独立的临时数据库。并发调度、超时、停止、报告清理的自动测试使用独立假执行器；不会把假执行结果当作真实模型验证。
@@ -196,7 +195,10 @@ npm run pack
 
 `npm run pack`（等同 `npm run pack:installer`）生成 Windows x64 安装程序 `release/Androider-<版本号>-Setup-x64.exe`。`npm run pack:portable` 可单独生成便携包。`database/init.sql` 是程序初始化数据库时执行的脚本，旧库升级脚本位于 `database/migrate-*.sql`。构建会生成 `release/数据库初始化.sql`，作为随发行包提供的手动执行副本。
 
-打包约定：Windows 上只打 Androider 安装包，不要为 iOS 版本（Ioser，仓库 `D:/code/Ioser`）打包。Ioser 的安装包必须在 macOS 上构建，不要在这里代打。两边代码保持同步，但打包平台各自独立。
+打包约定：
+
+- **打包只在用户明确发出打包指令时执行**。修复问题或改动代码后，不要顺手打包，也不要每改一个问题就打一次包；完成验证后提交代码即可，等用户下达打包指令再打包。
+- Windows 上只打 Androider 安装包，不要为 iOS 版本（Ioser，仓库 `D:/code/Ioser`）打包。Ioser 的安装包必须在 macOS 上构建，不要在这里代打。两边代码保持同步，但打包平台各自独立。
 
 若 electron-builder 因安全策略拦截删除旧的 `release/win-unpacked`，把旧暂存目录改名保留（例如 `win-unpacked-<版本号>-prev`）后重新打包，不要强删。
 
