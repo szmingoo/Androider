@@ -33,6 +33,14 @@ try {
   const devices = await page.evaluate(() => window.api.devices()); assert(devices.some(d => d.state === 'device'));
   await page.waitForFunction(() => document.querySelectorAll('.stat-card strong')[1]?.textContent.startsWith('1'));
   await page.locator('.case-table').getByRole('button', { name: '执行', exact: true }).click();
+  const runDialog = page.locator('dialog.modal[open]');
+  await runDialog.getByRole('heading', { name: '执行用例', exact: true }).waitFor();
+  const onlineId = devices.find(item => item.state === 'device').id;
+  await runDialog.getByLabel('MuMu 实例', { exact: true }).selectOption(onlineId);
+  await runDialog.getByLabel('应用（APK 包名）', { exact: true }).click();
+  await page.getByRole('listbox', { name: '已安装应用包名' })
+    .getByRole('option', { name: 'com.androider.testlab', exact: true }).click();
+  await runDialog.getByRole('button', { name: '开始执行', exact: true }).click();
   await page.getByRole('heading', { name: '正在执行测试', exact: true }).waitFor();
   await page.getByRole('heading', { name: '最近一次执行', exact: true }).waitFor({ timeout: 180000 });
   let state = await page.evaluate(() => window.api.state()); const first = state.runs[0];

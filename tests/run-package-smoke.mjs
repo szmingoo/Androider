@@ -9,10 +9,11 @@ const app = await electron.launch({ executablePath: electronPath, args: ['.'], e
 try {
   const page = await app.firstWindow();
   await page.getByRole('heading', { name: '测试用例', exact: true }).waitFor();
-  // 先写入用例与选中设备（用真实 IPC），然后统一注入 mock 并 reload 一次。
+  // 先写入用例与默认应用（用真实 IPC），然后统一注入 mock 并 reload 一次。
   await page.evaluate(async () => {
     const state = await window.api.state();
     await window.api.saveProject({ ...state.project, cases: [{ id: 1, name: '执行应用选择', steps: '检查登录', expected: '登录成功' }], nextCaseId: 2 });
+    await window.api.saveSettings({ ...state.settings, packageName: 'com.androider.settings' });
     localStorage.setItem('selectedDevices', JSON.stringify(['alpha']));
   });
   await app.evaluate(({ BrowserWindow, ipcMain }) => {
@@ -44,29 +45,52 @@ try {
     }
     throw new Error(`startRun #${n + 1} was not invoked`);
   };
+  const closeRunModal = async () => {
+    await page.locator('dialog[open]').evaluateAll(elements => elements.forEach(element => element.close()));
+  };
 
-  // 测试页「执行应用」选择器：模糊查询并选择已安装应用。
-  const runPicker = page.getByLabel('执行应用', { exact: true });
-  await runPicker.waitFor();
-  await runPicker.click();
+  // 用例页不再显示工具栏的“执行应用”选择器。
+  assert.equal(await page.getByLabel('执行应用', { exact: true }).count(), 0);
+
+  // 行内“执行”打开弹窗，选择 MuMu 实例和已安装应用。
+  await page.locator('.case-table').getByRole('button', { name: '执行', exact: true }).click();
+  const dialog = page.locator('dialog.modal[open]');
+  await dialog.getByRole('heading', { name: '执行用例', exact: true }).waitFor();
+  await dialog.getByLabel('MuMu 实例', { exact: true }).selectOption('alpha');
+  const appInput = dialog.getByLabel('应用（APK 包名）', { exact: true });
+  await appInput.click();
   const list = page.getByRole('listbox', { name: '已安装应用包名' });
-  await list.getByRole('option', { name: 'com.androider.settings', exact: true }).click();
-  assert.equal(await runPicker.inputValue(), 'com.androider.settings');
-
-  // 点击「运行全部」应把选中的应用包名作为第 4 个参数传给 startRun。
-  await page.getByRole('button', { name: '运行全部', exact: true }).click();
+  await list.getByRole('option', { name: 'com.androider.login', exact: true }).click();
+  await dialog.getByRole('button', { name: '开始执行', exact: true }).click();
   const captured = await capturedAt(0);
-  assert.equal(captured.packageName, 'com.androider.settings');
-  assert.equal(captured.kind, 'batch');
+  assert.equal(captured.packageName, 'com.androider.login');
+  assert.equal(captured.kind, 'single');
   assert.deepEqual(captured.deviceIds, ['alpha']);
-  // 关闭执行结果弹窗，避免遮挡后续操作。
-  await page.locator('dialog.modal[open]').evaluate(el => el.close());
+  // 关闭执行结果弹窗（如果有），避免遮挡后续操作。
+  await closeRunModal();
 
-  // 清空后回退到执行设置里保存的默认应用（这里默认未设置，传空包名）。
-  await page.getByLabel('清空包名').click();
+  // “运行全部”不弹窗，使用模拟器配置中保存的应用包名与勾选实例。
   await page.getByRole('button', { name: '运行全部', exact: true }).click();
   const second = await capturedAt(1);
-  assert.equal(second.packageName, '');
+  assert.equal(second.packageName, 'com.androider.settings');
+  assert.equal(second.kind, 'batch');
+  assert.deepEqual(second.deviceIds, ['alpha']);
+  await closeRunModal();
+
+  // “执行选中”同样走弹窗选择。
+  await page.locator('.case-table tbody input[type=checkbox]').check();
+  await page.getByRole('button', { name: /执行选中/ }).click();
+  const selectedDialog = page.locator('dialog.modal[open]');
+  await selectedDialog.getByRole('heading', { name: '执行选中用例', exact: true }).waitFor();
+  await selectedDialog.getByLabel('MuMu 实例', { exact: true }).selectOption('alpha');
+  await selectedDialog.getByLabel('应用（APK 包名）', { exact: true }).click();
+  const selectedList = page.getByRole('listbox', { name: '已安装应用包名' });
+  await selectedList.getByRole('option', { name: 'com.example.demo', exact: true }).click();
+  await selectedDialog.getByRole('button', { name: '开始执行', exact: true }).click();
+  const third = await capturedAt(2);
+  assert.equal(third.packageName, 'com.example.demo');
+  assert.equal(third.kind, 'batch');
+  await closeRunModal();
 
   // 执行设置页的包名框也是可查询选择器。
   await page.getByRole('button', { name: '模拟器配置', exact: true }).click();
@@ -80,7 +104,7 @@ try {
   await page.getByText('执行设置已保存', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.api.state().then(s => s.settings.packageName)), 'com.example.demo');
 
-  console.log('PASS: 执行应用选择器可模糊查询已安装应用；执行时包名通过 IPC 传给 runner；清空回退默认；执行设置包名框可查询并保存。');
+  console.log('PASS: 行内执行/执行选中弹窗可选择实例与已安装应用；运行全部使用模拟器配置设置；执行设置包名框可查询并保存。');
 } finally {
   await app.evaluate(({ app }) => { setTimeout(() => app.exit(0), 50); }).catch(() => {});
   await app.close();

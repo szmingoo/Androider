@@ -12,6 +12,7 @@ import { SecurityPage } from './SecurityPage';
 import { SecurityConfigPage } from './SecurityConfigPage';
 import { MinioConfigPage } from './MinioConfigPage';
 import { RegressionPage } from './RegressionPage';
+import { useRegressionApplications } from './RegressionDialogs';
 import { ApkDiffPage } from './ApkDiffPage';
 import { CodeScanPage } from './CodeScanPage';
 import { GitLabSettingsPage, OcrSettingsPage } from './CodeScanSettings';
@@ -89,7 +90,7 @@ function App() {
   const autoSelectDevice = useRef(true);
   const [search, setSearch] = useState('');
   const [selectedCases, setSelectedCases] = useState<number[]>([]);
-  const [runPackage, setRunPackage] = useState('');
+  const [runTarget, setRunTarget] = useState<{ ids: number[]; kind: 'single' | 'batch' }>();
   const [pagination, setPagination] = useState(1);
   const [editor, setEditor] = useState<TestCase | 'new' | 'import'>();
   const [draftCase, setDraftCase] = useState({ name: '', steps: '', expected: '' });
@@ -191,7 +192,6 @@ function App() {
   }, []);
   useEffect(() => { setPagination(1); }, [search]);
   useEffect(() => { if (['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page)) setSettingsExpanded(true); }, [page]);
-  const runApps = useInstalledApps(devices, selectedDevices);
   if (!state) return <div className="loading"><Loader2 className="spin"/><p>正在打开测试工作台…</p>{toast && <p className="error-text">{toast.text}</p>}</div>;
   const { project, settings, runs } = state;
   const latestRun = activeRun || runs[0];
@@ -225,13 +225,19 @@ function App() {
     } catch (cause) { setCaseError(errorText(cause)); }
     finally { setSavingCase(false); }
   };
-  const run = (ids: number[], kind: 'single' | 'batch') => attempt(async () => {
+  const run = (ids: number[], kind: 'single' | 'batch', deviceIds: string[], packageName: string) => attempt(async () => {
     if (!ids.length) throw new Error('请先新增或生成测试用例。');
-    if (!readyDevices.length) { setPage('devices'); throw new Error('请先选择已连接的 MuMu 实例。'); }
+    if (!deviceIds.length) { setPage('devices'); throw new Error('请先选择已连接的 MuMu 实例。'); }
     if (!settings.model.model) { setPage('models'); throw new Error('请先配置支持图片输入的模型。'); }
     setStarting(true);
-    try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind, runPackage); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
+    try { const started = await api.startRun(ids, deviceIds, kind, packageName); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
   });
+  const startDialogRun = (deviceId: string, packageName: string) => {
+    if (!runTarget) return;
+    const target = runTarget;
+    setRunTarget(undefined);
+    void run(target.ids, target.kind, [deviceId], packageName);
+  };
   const saveRequirement = () => saveProject({ ...stateRef.current!.project, requirement, requirementName });
   const generate = () => attempt(async () => {
     if (!requirement.trim()) throw new Error('请导入需求文档，或在下方粘贴需求内容。');
@@ -294,17 +300,16 @@ function App() {
           <div className="panel-toolbar"><div className="toolbar-title"><h2>用例列表</h2><span className="count-pill">{project.cases.length}</span></div></div>
           <div className="list-controls">
             <div className="search-box"><Search size={17}/><input aria-label="搜索用例" placeholder="搜索编号、名称、操作步骤或预期结果" value={search} onChange={e => setSearch(e.target.value)}/>{search && <button aria-label="清除搜索" onClick={() => setSearch('')}><X size={14}/></button>}</div>
-            <div className="run-app-picker"><PackagePicker label="执行应用" fieldLabel="执行应用" apps={runApps.apps} loading={runApps.loading} value={runPackage} onChange={setRunPackage} clearable hint={runPackage ? '本次执行使用此应用' : `默认：${settings.packageName || '未设置，用例将不自动打开应用'}`}/></div>
             <div className="button-group">
-              {selectedCases.length > 0 && <button className="button" disabled={running || starting} onClick={() => void run(selectedCases, 'batch')}><Play size={14}/>执行选中 ({selectedCases.length})</button>}
+              {selectedCases.length > 0 && <button className="button" disabled={running || starting} onClick={() => setRunTarget({ ids: selectedCases, kind: 'batch' })}><Play size={14}/>执行选中 ({selectedCases.length})</button>}
               <button className="button report-button" disabled={!latestBatch} title="查看最近一次批量报告" onClick={() => latestBatch && void attempt(() => api.openReport(latestBatch.id))}><FileText size={16}/>查看报告</button>
-              <button className="button primary" disabled={running || starting || !project.cases.length} onClick={() => void run(project.cases.map(c => c.id), 'batch')}>{starting ? <Loader2 size={15} className="spin"/> : <Play size={15} fill="currentColor"/>}运行全部</button>
+              <button className="button primary" disabled={running || starting || !project.cases.length} onClick={() => void run(project.cases.map(c => c.id), 'batch', readyDevices.map(d => d.id), settings.packageName)}>{starting ? <Loader2 size={15} className="spin"/> : <Play size={15} fill="currentColor"/>}运行全部</button>
               <button className="button" onClick={() => openEditor('import')}><Upload size={16}/>导入用例</button>
               <button className="button primary" onClick={() => openEditor('new')}><Plus size={16}/>新增用例</button>
               <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例</button>
             </div>
           </div>
-          <div className="table-wrap"><table className="case-table"><thead><tr><th className="select-col"><input type="checkbox" aria-label="选择全部可见用例" disabled={!filtered.length} checked={filtered.length > 0 && filtered.every(c => selectedCases.includes(c.id))} onChange={e => setSelectedCases(e.target.checked ? Array.from(new Set([...selectedCases, ...filtered.map(c => c.id)])) : selectedCases.filter(id => !filtered.some(c => c.id === id)))}/></th><th className="number-col">用例编号</th><th className="name-col">用例名称</th><th>操作步骤</th><th className="expected-col">预期结果</th><th className="status-col">执行状态</th><th className="action-col">操作</th></tr></thead><tbody>{visible.map(testCase => { const previousRun = lastCaseRun(testCase.id); const execution = caseExecutionStatus(testCase.id, runs, activeRun); return <tr key={testCase.id}><td><input type="checkbox" aria-label={`选择用例 ${testCase.id}`} checked={selectedCases.includes(testCase.id)} onChange={e => setSelectedCases(e.target.checked ? [...selectedCases, testCase.id] : selectedCases.filter(id => id !== testCase.id))}/></td><td><span className="case-number">{String(testCase.id).padStart(3, '0')}</span></td><td><div className="case-name">{testCase.name}</div></td><td><div className="cell-text">{testCase.steps}</div></td><td><div className="cell-text expected-text">{testCase.expected}</div></td><td><span className={`case-status ${execution.tone}`} title={execution.detail}>{execution.tone === 'running' && <Loader2 size={12} className="spin"/>}{execution.label}</span></td><td><div className="row-actions"><button disabled={running || starting} onClick={() => void run([testCase.id], 'single')}><Play size={13}/>执行</button><button onClick={() => openEditor(testCase)}><Pencil size={13}/>修改</button><button className="danger" onClick={() => setDeleteCase(testCase)}><Trash2 size={13}/>删除</button><button disabled={!previousRun} onClick={() => previousRun && void attempt(() => api.openReport(previousRun.id, testCase.id))}><FileText size={13}/>查看报告</button></div></td></tr>; })}</tbody></table>{!filtered.length && <div className="empty-state"><div className="empty-art"><ClipboardList size={31}/><span><Sparkles size={13}/></span></div><h3>{search ? '没有找到匹配的用例' : '从第一条测试用例开始'}</h3><p>{search ? '试试其他关键词，或清除搜索。' : '导入需求文档，交给 AI 生成；也可以手工编写。'}</p>{!search && <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例<ArrowRight size={15}/></button>}</div>}</div>
+          <div className="table-wrap"><table className="case-table"><thead><tr><th className="select-col"><input type="checkbox" aria-label="选择全部可见用例" disabled={!filtered.length} checked={filtered.length > 0 && filtered.every(c => selectedCases.includes(c.id))} onChange={e => setSelectedCases(e.target.checked ? Array.from(new Set([...selectedCases, ...filtered.map(c => c.id)])) : selectedCases.filter(id => !filtered.some(c => c.id === id)))}/></th><th className="number-col">用例编号</th><th className="name-col">用例名称</th><th>操作步骤</th><th className="expected-col">预期结果</th><th className="status-col">执行状态</th><th className="action-col">操作</th></tr></thead><tbody>{visible.map(testCase => { const previousRun = lastCaseRun(testCase.id); const execution = caseExecutionStatus(testCase.id, runs, activeRun); return <tr key={testCase.id}><td><input type="checkbox" aria-label={`选择用例 ${testCase.id}`} checked={selectedCases.includes(testCase.id)} onChange={e => setSelectedCases(e.target.checked ? [...selectedCases, testCase.id] : selectedCases.filter(id => id !== testCase.id))}/></td><td><span className="case-number">{String(testCase.id).padStart(3, '0')}</span></td><td><div className="case-name">{testCase.name}</div></td><td><div className="cell-text">{testCase.steps}</div></td><td><div className="cell-text expected-text">{testCase.expected}</div></td><td><span className={`case-status ${execution.tone}`} title={execution.detail}>{execution.tone === 'running' && <Loader2 size={12} className="spin"/>}{execution.label}</span></td><td><div className="row-actions"><button disabled={running || starting} onClick={() => setRunTarget({ ids: [testCase.id], kind: 'single' })}><Play size={13}/>执行</button><button onClick={() => openEditor(testCase)}><Pencil size={13}/>修改</button><button className="danger" onClick={() => setDeleteCase(testCase)}><Trash2 size={13}/>删除</button><button disabled={!previousRun} onClick={() => previousRun && void attempt(() => api.openReport(previousRun.id, testCase.id))}><FileText size={13}/>查看报告</button></div></td></tr>; })}</tbody></table>{!filtered.length && <div className="empty-state"><div className="empty-art"><ClipboardList size={31}/><span><Sparkles size={13}/></span></div><h3>{search ? '没有找到匹配的用例' : '从第一条测试用例开始'}</h3><p>{search ? '试试其他关键词，或清除搜索。' : '导入需求文档，交给 AI 生成；也可以手工编写。'}</p>{!search && <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例<ArrowRight size={15}/></button>}</div>}</div>
           <div className="table-footer"><span>{selectedCases.length ? `已选择 ${selectedCases.length} 条` : `共 ${project.cases.length} 条用例`}{search && ` · 匹配 ${filtered.length} 条`}</span><div className="pagination"><span>每页 30 条</span><button aria-label="上一页" disabled={pagination <= 1} onClick={() => setPagination(pagination - 1)}><ChevronLeft size={16}/></button><span>{Math.min(pagination, pages)} / {pages}</span><button aria-label="下一页" disabled={pagination >= pages} onClick={() => setPagination(pagination + 1)}><ChevronRight size={16}/></button></div></div>
         </section>
         <div className="bottom-note"><span><FileCode2 size={15}/>提示词独立保存在 Markdown 文档中，修改后下次生成自动生效。</span>{latestRun && <button className="text-link" onClick={() => setRunOpen(true)}>{running ? <Loader2 size={14} className="spin"/> : <Activity size={14}/>} {running ? '查看执行进度' : '查看最近执行'}<ArrowRight size={13}/></button>}</div>
@@ -330,9 +335,48 @@ function App() {
     {deleteCase && <Modal title={`删除用例 #${deleteCase.id}`} subtitle="该用例将从列表中移除，其他用例编号保持不变。" onClose={() => setDeleteCase(undefined)} footer={<><button className="button" onClick={() => setDeleteCase(undefined)}>取消</button><button className="button danger-fill" onClick={() => void attempt(async () => { const current = stateRef.current!.project; await saveProject({ ...current, cases: current.cases.filter(c => c.id !== deleteCase.id) }); setSelectedCases(previous => previous.filter(id => id !== deleteCase.id)); setDeleteCase(undefined); notice('用例已删除'); })}>删除用例</button></>}><p className="case-name">{deleteCase.name}</p><p className="delete-preview">{deleteCase.steps}</p></Modal>}
     {generationOpen && <Modal wide title="AI 生成测试用例" subtitle="读取需求文档，生成可编辑、可执行的 UI 测试用例；生成结果追加到现有列表。" onClose={() => { if (!generatingRef.current) { void attempt(saveRequirement); setGenerationOpen(false); } }} footer={<><span className="footer-hint"><ShieldCheck size={14}/>需求将发送到你配置的文本模型</span>{generating ? <button className="button" onClick={() => void api.cancelGeneration()}>取消生成</button> : <><button className="button" onClick={() => { void attempt(saveRequirement); setGenerationOpen(false); }}>保存草稿</button><button className="button primary" onClick={() => void generate()}><Sparkles size={16}/>开始生成</button></>}</>}><div className="upload-strip"><div className="file-icon"><FileText size={25}/></div><div><strong>{requirementName || '导入需求文档'}</strong><p>支持 .txt、.md、.docx、文字版 .pdf · 最大 30 MB</p></div><button className="button" disabled={generating} onClick={() => void attempt(async () => { const result = await api.importRequirement(); if (result) { setRequirement(result.text); setRequirementName(result.name); } })}><Upload size={15}/>选择文档</button></div><label className="field">需求内容 <span className="field-right">{requirement.length.toLocaleString()} 字符</span><textarea className="requirement-editor" disabled={generating} rows={13} placeholder="也可以直接将需求内容粘贴到这里…" value={requirement} onChange={e => { setRequirement(e.target.value); if (!requirementName) setRequirementName('手工输入需求'); }}/></label>{generating && <div className="generation-progress"><Loader2 className="spin" size={18}/><div><strong>AI 正在阅读需求并编写用例…</strong><p>本地模型速度取决于硬件和文档长度，请稍候。</p></div></div>}</Modal>}
     {promptOpen && <Modal wide title="测试用例生成提示词" subtitle="这是实际使用的 Markdown 文件。你可以在这里修改，也可以用本地编辑器维护。" onClose={() => setPromptOpen(false)} footer={<><button className="button" onClick={() => void attempt(() => api.openPrompt())}><FolderOpen size={15}/>用本地编辑器打开</button><span className="spacer"/><button className="button primary" onClick={() => void attempt(async () => { await api.savePrompt(prompt); setPromptOpen(false); notice('提示词已保存，下次生成自动生效'); })}><Check size={16}/>保存提示词</button></>}><div className="path-note"><FileCode2 size={15}/>{state.promptPath}</div><textarea aria-label="生成提示词" className="code-editor" rows={20} value={prompt} onChange={e => setPrompt(e.target.value)}/></Modal>}
+    {runTarget && <CaseRunDialog ids={runTarget.ids} kind={runTarget.kind} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} onClose={() => setRunTarget(undefined)} onStart={startDialogRun}/>}
     {runOpen && latestRun && <RunModal run={latestRun} onClose={() => setRunOpen(false)} onStop={() => void attempt(() => api.stopRun())} onReport={(id, deviceId) => void attempt(() => api.openReport(latestRun.id, id, deviceId))} onImage={(id, deviceId) => void attempt(async () => setImage({ title: `用例 #${id} · ${deviceId}`, src: await api.resultScreenshot(latestRun.id, id, deviceId) }))}/>}
     {image && <Modal title={image.title} onClose={() => setImage(undefined)}><div className="image-preview"><img alt={image.title} src={image.src}/></div></Modal>}
   </div>;
+}
+
+function CaseRunDialog({ ids, kind, devices, devicesBusy, refreshDevices, onClose, onStart }: {
+  ids: number[]; kind: 'single' | 'batch'; devices: Device[]; devicesBusy: boolean;
+  refreshDevices: () => Promise<void>; onClose: () => void; onStart: (deviceId: string, packageName: string) => void;
+}) {
+  const [deviceId, setDeviceId] = useState('');
+  const [chosenPackage, setChosenPackage] = useState('');
+  const online = devices.filter(device => device.state === 'device');
+  const device = online.find(item => item.id === deviceId);
+  const { applications, refresh } = useRegressionApplications(device?.id);
+  const valid = applications?.items.some(app => app.packageName === chosenPackage);
+  const hint = !device ? '' : applications?.error || (!applications ? '正在读取设备中的应用…'
+    : !valid && chosenPackage ? '所选应用未安装在此实例中，请重新选择。'
+    : !valid ? '请选择已安装的应用。' : '');
+  const submit = () => { if (device && valid) onStart(device.id, chosenPackage); };
+  return <Modal title={kind === 'single' ? '执行用例' : '执行选中用例'} subtitle={`共 ${ids.length} 条 · 选择 MuMu 实例与被测应用`} onClose={onClose}
+    footer={<><button className="button" onClick={onClose}>取消</button><button className="button primary" disabled={!device || !valid} onClick={submit}><Play size={15}/>开始执行</button></>}>
+    <form onSubmit={event => { event.preventDefault(); submit(); }}>
+      <div className="regression-target-fields">
+        <div className="regression-target-field">
+          <label className="field">MuMu 实例<span className="required-mark" aria-hidden="true"> *</span><select aria-label="MuMu 实例" required autoFocus value={device?.id || ''} onChange={event => {
+            setDeviceId(event.target.value); setChosenPackage(''); refresh();
+          }}>
+            <option value="">{online.length ? '请选择 MuMu 实例' : '没有在线的 MuMu 实例'}</option>
+            {online.map(item => <option key={item.id} value={item.id}>{item.label || item.id} · {item.id}</option>)}
+          </select></label>
+          <button type="button" className="button regression-refresh" disabled={devicesBusy} aria-label="刷新设备" title="刷新设备" onClick={() => void refreshDevices()}><RefreshCw size={15} className={devicesBusy ? 'spin' : undefined}/></button>
+        </div>
+        <div className="regression-target-field">
+          <PackagePicker key={device?.id} label="应用（APK 包名）" value={chosenPackage} apps={applications?.items || []} required
+            disabled={!device || !applications} loading={Boolean(device && !applications)} onChange={setChosenPackage}/>
+          <button type="button" className="button regression-refresh" disabled={!applications} aria-label="刷新应用" title="刷新应用" onClick={refresh}><RefreshCw size={15}/></button>
+        </div>
+      </div>
+      {hint && <p className="regression-target-hint" role="status" data-error={Boolean(applications?.error)}>{hint}</p>}
+    </form>
+  </Modal>;
 }
 
 function DevicePage({ devices, selected, setSelected, busy, connectionError, refresh, onDevices, settings, saveSettings, notice, onImage }: { devices: Device[]; selected: string[]; setSelected: React.Dispatch<React.SetStateAction<string[]>>; busy: boolean; connectionError: string; refresh: () => Promise<void>; onDevices: (devices: Device[]) => void; settings: Settings; saveSettings: (settings: Settings) => Promise<void>; notice: (text: string, error?: boolean) => void; onImage: (image: { title: string; src: string }) => void }) {
