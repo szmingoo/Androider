@@ -86,11 +86,14 @@ export function midsceneModelFamily(config: WorkspaceModel) {
   if (/qwen[-.]?3[.-]5/.test(id)) return 'qwen3.5';
   if (/qwen[-.]?3[.-]6/.test(id)) return 'qwen3.6';
   if (/qwen[-.]?3[-.]?vl/.test(id)) return 'qwen3-vl';
+  if (/qwen[-.]?3(?:[-.]|$)/.test(id)) return 'qwen3';
   if (/qwen[-.]?4/.test(id)) return 'qwen4';
   if (/doubao[-.]vision/.test(id)) return 'doubao-vision';
-  if (/doubao.*ui[-.]?tars/.test(id)) return 'vlm-ui-tars-doubao-1.5';
+  // 豆包 UI-Tars：带 1.5 的走专用族，其余（含仅写 doubao-ui-tars 的）走基础豆包族。
+  if (/doubao/.test(id) && /ui[-.]?tars/.test(id)) return /1[-.]?5/.test(id) ? 'vlm-ui-tars-doubao-1.5' : 'vlm-ui-tars-doubao';
   if (/ui[-.]?tars/.test(id)) return 'vlm-ui-tars';
   if (/doubao[-.]seed/.test(id) || (provider === 'doubao' && id.startsWith('ep-'))) return 'doubao-seed';
+  if (/auto[-.]?glm[-.]?multilingual/.test(id)) return 'auto-glm-multilingual';
   if (/auto[-.]?glm/.test(id)) return 'auto-glm';
   if (/glm[-.]?v|glm[-.]?\d+(?:\.\d+)?v(?:[-.]|$)/.test(id)) return 'glm-v';
   // Kimi（月之暗面）：k3 系列单独走 kimi3，其余 kimi / moonshot 走 kimi。

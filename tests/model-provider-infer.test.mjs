@@ -87,6 +87,50 @@ test('midsceneModelFamily 六个扩展族也能按服务地址兜底推断', () 
   }
 });
 
+test('Midscene 支持的每一个模型族 Androider 都能推断（防止 Midscene 升级后漏适配）', () => {
+  const typesFile = path.join(process.cwd(), 'node_modules', '@midscene', 'shared', 'dist', 'types', 'env', 'types.d.ts');
+  const source = fs.readFileSync(typesFile, 'utf8');
+  const declared = source.match(/export type TModelFamily = ([^;]+);/)?.[1]
+    ?.split('|').map((s) => s.trim().replace(/'/g, '')).filter(Boolean);
+  assert.ok(declared?.length, '应能从 Midscene 类型声明中解析出 TModelFamily 清单');
+
+  // 每个族给一个代表性模型名；新增族时这里漏填会直接失败。
+  const samples = {
+    'ant-ling': 'ling-vl',
+    'auto-glm': 'auto-glm',
+    'auto-glm-multilingual': 'auto-glm-multilingual',
+    deepseek: 'deepseek-chat',
+    'doubao-seed': 'doubao-seed-1-6',
+    'doubao-vision': 'doubao-vision',
+    gemini: 'gemini-2.5-pro',
+    'glm-v': 'glm-4.6v-flash',
+    'gpt-5': 'gpt-5',
+    'gpt-6': 'gpt-6',
+    jev: 'jev-7b',
+    kimi: 'kimi-k2-thinking',
+    kimi3: 'kimi-k3',
+    'qwen2.5-vl': 'qwen2.5-vl-7b',
+    qwen3: 'qwen3-235b',
+    'qwen3-vl': 'qwen3-vl-8b-instruct',
+    'qwen3.5': 'qwen3.5-plus',
+    'qwen3.6': 'qwen3.6-plus',
+    qwen4: 'qwen4-8b',
+    step: 'step-2',
+    'tencent-hy': 'hunyuan-vision',
+    'vlm-ui-tars': 'ui-tars-1.5',
+    'vlm-ui-tars-doubao': 'doubao-ui-tars',
+    'vlm-ui-tars-doubao-1.5': 'doubao-ui-tars-1.5',
+    'xiaomi-mimo': 'mimo-vl-7b'
+  };
+
+  for (const family of declared) {
+    const model = samples[family];
+    assert.ok(model, `Midscene 新增了模型族 ${family}，请补上代表模型名和推断规则`);
+    const got = midsceneModelFamily({ baseUrl: 'https://api.example.com/v1', model, apiKey: '' });
+    assert.equal(got, family, `${model} 应推断为 ${family}，实得 ${got}`);
+  }
+});
+
 test('gemma 视觉模型借用 glm-v 适配器时标记需要关闭 GLM 专属参数', () => {
   assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'gemma-3-4b-it', apiKey: '' }), true);
   assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'GEMMA-3-4B', apiKey: '' }), true);
