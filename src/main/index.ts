@@ -774,6 +774,13 @@ else {
     runner = new Runner(store, adbPath, path.join(__dirname, 'worker.cjs'), run => { if (!win.isDestroyed()) win.webContents.send('run:update', run); }, async run => {
       if (!database.config.enabled) return;
       store.pendingRunIds = Array.from(new Set([...store.pendingRunIds, run.id])); store.save();
+      // Enabled but not connected yet: keep the result queued for the next reconnect
+      // instead of surfacing a misleading red error that looks like a test failure.
+      if (!database.connected) {
+        run.persistenceNotice = '结果已保存到本地，重新连接数据库后会自动补写。';
+        return;
+      }
+      // A genuine write failure while connected stays a real error (surfaced by Runner.finish).
       await database.persistRun(run);
       store.pendingRunIds = store.pendingRunIds.filter(id => id !== run.id); store.save();
     });

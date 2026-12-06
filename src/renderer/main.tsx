@@ -446,6 +446,7 @@ function RunModal({ run, onClose, onStop, onReport, onImage }: { run: Run; onClo
     <RunProgressSummary run={run} status={statusText[run.status]}/>
     <div className="tabs"><button className={tab === 'results' ? 'selected' : ''} onClick={() => setTab('results')}>执行结果</button><button className={tab === 'logs' ? 'selected' : ''} onClick={() => { followLogs.current = true; setTab('logs'); }}>实时日志</button></div>
     {(run.error || run.persistenceWarning) && <div className="error-banner" role="alert">{[run.error, run.persistenceWarning].filter(Boolean).join(' ')}</div>}
+    {run.persistenceNotice && <div className="connection-reply" role="status"><Check size={15}/><span>{run.persistenceNotice}</span></div>}
     {tab === 'results' ? <div className="result-list">{run.results.map(result => <div className="result-row" key={`${result.deviceId}-${result.id}`}>
       <span className={`result-icon ${result.status}`}>{result.status === 'running' ? <Loader2 size={18} className="spin"/> : result.status === 'passed' ? <CheckCircle2 size={18}/> : result.status === 'failed' ? <XCircle size={18}/> : <ClipboardList size={18}/>}</span>
       <div className="result-description"><strong>用例 #{result.id} · {result.name || `用例 ${result.id}`}<code>{result.deviceId}</code></strong><p className={result.error ? 'error-text' : result.status === 'running' ? 'current-activity' : ''}>{result.error || (result.status === 'running' ? currentActivity(result) : result.steps.split('\n')[0])}</p></div>
