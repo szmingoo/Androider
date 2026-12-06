@@ -243,9 +243,54 @@ export function validateAddress(address: string) {
   if (port < 1 || port > 65535) throw new Error('ADB 端口无效。');
   return `${match[1]}:${port}`;
 }
-export function screenshot(adbPath: string, deviceId: string): Promise<Buffer> {
+export type ActiveDisplay = { index: number; token: string };
+
+// MuMu 的多开会为实例分配额外 display，应用可能不在默认 display 0 上。
+export function parseFocusedDisplay(windowDump: string): number | undefined {
+  let focus = '';
+  for (const line of windowDump.split(/\r?\n/)) {
+    const focused = /^\s*mCurrentFocus=(.*)$/.exec(line);
+    if (focused) { focus = focused[1].trim(); continue; }
+    const display = /^\s*displayId=(\d+)\s*$/.exec(line);
+    if (!display) continue;
+    const index = Number(display[1]);
+    const app = focus && focus !== 'null' && !/(?:lawnchair|systemui|keyguard|launcher)/i.test(focus);
+    focus = '';
+    if (app) return index;
+  }
+  return undefined;
+}
+
+export function parseDisplayTokens(displayDump: string): Map<number, string> {
+  const tokens = new Map<number, string>();
+  for (const match of displayDump.matchAll(/displayId=(\d+),\s*uniqueId='local:(\d+)'/g)) tokens.set(Number(match[1]), match[2]);
+  for (const match of displayDump.matchAll(/mDisplayId=(\d+)[\s\S]{0,300}?\(local:(\d+)\)/g)) {
+    if (!tokens.has(Number(match[1]))) tokens.set(Number(match[1]), match[2]);
+  }
+  return tokens;
+}
+
+export async function activeDisplay(adbPath: string, deviceId: string): Promise<ActiveDisplay | undefined> {
+  try {
+    const [windows, displays] = await Promise.all([
+      adbCommand(adbPath, ['-s', deviceId, 'shell', 'dumpsys', 'window'], 6000),
+      adbCommand(adbPath, ['-s', deviceId, 'shell', 'dumpsys', 'display'], 6000)
+    ]);
+    const index = parseFocusedDisplay(windows);
+    if (index === undefined || index === 0) return undefined;
+    const token = parseDisplayTokens(displays).get(index);
+    return token ? { index, token } : undefined;
+  } catch { return undefined; }
+}
+
+export function screenshotArgs(deviceId: string, displayToken?: string): string[] {
   // Keep exec-out's binary stream and discard the multi-display warning in the guest.
-  return new Promise((resolve, reject) => execFile(adbPath, ['-s', deviceId, 'exec-out', 'screencap -p 2>/dev/null'], { windowsHide: true, timeout: 15000, encoding: 'buffer', maxBuffer: 30 * 1024 * 1024 }, (error, stdout) => {
+  const target = displayToken && /^\d+$/.test(displayToken) ? `screencap -p -d ${displayToken} 2>/dev/null` : 'screencap -p 2>/dev/null';
+  return ['-s', deviceId, 'exec-out', target];
+}
+
+export function screenshot(adbPath: string, deviceId: string, displayToken?: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => execFile(adbPath, screenshotArgs(deviceId, displayToken), { windowsHide: true, timeout: 15000, encoding: 'buffer', maxBuffer: 30 * 1024 * 1024 }, (error, stdout) => {
     if (error) return reject(new Error(`截图失败：${error.message}`));
     if (stdout.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return reject(new Error('设备未返回有效截图。'));
     resolve(stdout);

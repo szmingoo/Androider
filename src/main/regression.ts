@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdir, readFile, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { activeDisplay } from './adb';
 import { atomicWrite } from './atomic-write';
 import { redact } from './domain';
 import { maxRegressionYamlBytes, minioStorage } from './minio-config';
@@ -299,10 +300,11 @@ export class Regressions {
     return run.id;
   }
 
-  replayFrame(id: string, runId: string) {
+  async replayFrame(id: string, runId: string) {
     const run = this.row(id).runs.find(item => item.id === runId);
     if (!run) throw new Error('找不到这次回放。');
-    return captureRegressionImage(this.options.adbPath, run.deviceId);
+    const display = await activeDisplay(this.options.adbPath, run.deviceId);
+    return captureRegressionImage(this.options.adbPath, run.deviceId, display?.token);
   }
 
   private async execute(active: Running, reference: ObjectReference, settings: Settings) {

@@ -1,6 +1,6 @@
 import { Document, isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import sharp from 'sharp';
-import { adbCommand, screenshot } from './adb';
+import { activeDisplay, adbCommand, screenshot, type ActiveDisplay } from './adb';
 import type { AndroidDevice } from '@midscene/android';
 import type { RegressionFrame, RegressionImage, RegressionInput } from '../shared/regression';
 
@@ -9,8 +9,8 @@ type RecordedAction = { flow: Record<string, unknown>; screen?: Screen; wait: nu
 const keyCodes = { back: 4, home: 3, recent: 187, enter: 66, delete: 67 } as const;
 const viewportComment = /(?:^|\n)\s*androider-screen:\s*(\d+)x(\d+)\s*(?:$|\n)/;
 
-export async function captureRegressionImage(adbPath: string, deviceId: string): Promise<RegressionImage> {
-  const image = await screenshot(adbPath, deviceId);
+export async function captureRegressionImage(adbPath: string, deviceId: string, displayToken?: string): Promise<RegressionImage> {
+  const image = await screenshot(adbPath, deviceId, displayToken);
   const width = image.readUInt32BE(16), height = image.readUInt32BE(20);
   const preview = await sharp(image).resize(900, 900, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
   return { width, height, image: 'data:image/jpeg;base64,' + preview.toString('base64') };
@@ -30,15 +30,28 @@ export class RegressionRecorder {
   private lastActionAt?: number;
   private busy = false;
   private capture?: Promise<RegressionFrame>;
+  private display?: ActiveDisplay;
+  private displayCheckedAt = 0;
 
   constructor(private adbPath: string, private deviceId: string) {}
 
+  private async currentDisplay(): Promise<ActiveDisplay | undefined> {
+    const now = Date.now();
+    if (!this.displayCheckedAt || now - this.displayCheckedAt >= 1500) {
+      this.display = await activeDisplay(this.adbPath, this.deviceId);
+      this.displayCheckedAt = now;
+    }
+    return this.display;
+  }
+
   frame() {
     if (this.capture) return this.capture;
-    this.capture = captureRegressionImage(this.adbPath, this.deviceId).then(preview => {
+    this.capture = (async () => {
+      const display = await this.currentDisplay();
+      const preview = await captureRegressionImage(this.adbPath, this.deviceId, display?.token);
       this.screen = { width: preview.width, height: preview.height };
       return { ...preview, actions: this.actions.length };
-    }).finally(() => { this.capture = undefined; });
+    })().finally(() => { this.capture = undefined; });
     return this.capture;
   }
 
@@ -59,19 +72,19 @@ export class RegressionRecorder {
           if (!Number.isFinite(input.duration) || input.duration < 0) throw new Error('手势时长无效。');
           const duration = Math.max(100, Math.min(10000, Math.round(input.duration)));
           const moved = Math.hypot(end[0] - start[0], end[1] - start[1]) >= 12;
-          const command = moved || duration >= 550
-            ? 'input swipe ' + [...start, ...(moved ? end : start), duration].join(' ')
-            : 'input tap ' + start.join(' ');
-          await this.shell(command);
-          action = { flow: { runAdbShell: command }, screen, wait };
+          const args = moved || duration >= 550
+            ? ['swipe', ...start.map(String), ...(moved ? end : start).map(String), String(duration)]
+            : ['tap', ...start.map(String)];
+          await this.runInput(args);
+          action = { flow: { runAdbShell: 'input ' + args.join(' ') }, screen, wait };
           break;
         }
         case 'key': {
           const code = Object.hasOwn(keyCodes, input.key) ? keyCodes[input.key] : undefined;
           if (code === undefined) throw new Error('暂不支持此 Android 按键。');
-          const command = 'input keyevent ' + code;
-          await this.shell(command);
-          action = { flow: { runAdbShell: command }, wait };
+          const args = ['keyevent', String(code)];
+          await this.runInput(args);
+          action = { flow: { runAdbShell: 'input ' + args.join(' ') }, wait };
           break;
         }
         case 'text': {
@@ -88,8 +101,11 @@ export class RegressionRecorder {
     } finally { this.busy = false; }
   }
 
-  private shell(command: string) {
-    return adbCommand(this.adbPath, ['-s', this.deviceId, 'shell', command], 15000);
+  private async runInput(args: string[]) {
+    const display = await this.currentDisplay();
+    // Motion events default to display 0; the app may be on another MuMu screen.
+    const command = display ? ['input', '-d', String(display.index), ...args] : ['input', ...args];
+    return adbCommand(this.adbPath, ['-s', this.deviceId, 'shell', ...command], 15000);
   }
 
   private async androidDevice() {
