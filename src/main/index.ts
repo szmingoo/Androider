@@ -601,13 +601,6 @@ function registerIpc() {
   handle('security:read', id => securityScanner.read(id));
   handle('security:cancel', id => securityScanner.cancel(id));
   handle('security:report', async (id, format) => { const error = await shell.openPath(securityScanner.report(id, format)); if (error) throw new Error(error); });
-  handle('security:export', async (id, format) => {
-    if (!['json', 'pdf'].includes(format)) throw new Error('导出格式无效。');
-    const source = securityScanner.report(id, format);
-    const selected = await dialog.showSaveDialog(win, { title: '下载安全扫描报告', defaultPath: `安全扫描-${id}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
-    if (selected.canceled || !selected.filePath) return null;
-    await fs.promises.copyFile(source, selected.filePath); return selected.filePath;
-  });
   handle('performance:state', () => performanceMonitor.state());
   handle('performance:read', id => performanceMonitor.read(id));
   handle('performance:start', async (id: string, packageName: string) => {

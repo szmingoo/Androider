@@ -20,11 +20,9 @@ const until = async (check, timeout = 180000) => {
 async function open() {
   const page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
   await page.getByRole('heading', { name: '测试用例', exact: true }).waitFor();
-  await app.evaluate(({ dialog, shell }, dataPath) => {
-    const path = process.getBuiltinModule('node:path');
-    dialog.showSaveDialog = async (...args) => ({ canceled: false, filePath: path.join(dataPath, `exported.${args.at(-1).filters[0].extensions[0]}`) });
+  await app.evaluate(({ shell }) => {
     shell.openPath = async file => { globalThis.securityOpened = file; return ''; };
-  }, dataPath);
+  });
   await page.getByRole('button', { name: '安全扫描', exact: true }).click();
   await page.getByRole('heading', { name: '安全扫描', exact: true }).waitFor();
   await page.getByRole('heading', { name: '测试配置', exact: true }).waitFor();
@@ -91,16 +89,10 @@ try {
   await page.getByLabel('搜索安全检查项', { exact: true }).fill('');
   await page.getByRole('button', { name: '查看报告', exact: true }).click();
   assert((await app.evaluate(() => globalThis.securityOpened)).endsWith('report.html'));
-  await page.getByRole('button', { name: 'MobSF PDF', exact: true }).click();
+  await page.getByRole('button', { name: '查看MobSF报告', exact: true }).click();
   assert((await app.evaluate(() => globalThis.securityOpened)).endsWith('report.pdf'));
-  await page.getByRole('button', { name: '导出 JSON', exact: true }).click();
-  const exportedJson = path.join(dataPath, 'exported.json');
-  await until(() => fs.existsSync(exportedJson));
-  assert.equal(JSON.parse(fs.readFileSync(exportedJson, 'utf8')).md5, record.hash);
-  await page.getByRole('button', { name: '下载 MobSF PDF', exact: true }).click();
-  const exportedPdf = path.join(dataPath, 'exported.pdf');
-  await until(() => fs.existsSync(exportedPdf));
-  assert.equal(fs.readFileSync(exportedPdf).subarray(0, 5).toString(), '%PDF-');
+  assert.equal(await page.getByRole('button', { name: '导出 JSON', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: '下载 MobSF PDF', exact: true }).count(), 0);
   const orderedSections = await page.locator('.security-results, .stability-log-card').evaluateAll(nodes => nodes.map(node => node.querySelector('h2')?.textContent?.trim()));
   assert.equal(orderedSections.length, 2);
   assert.match(orderedSections[0], /^MobSF 静态扫描结果/);

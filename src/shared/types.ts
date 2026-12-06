@@ -166,7 +166,6 @@ export interface Api extends RegressionApi, ApkDiffApi, CodeScanApi {
   securityRead(id: string): Promise<SecurityScanDetail>;
   securityCancel(id: string): Promise<SecurityScanDetail>;
   securityReport(id: string, format: 'html' | 'pdf'): Promise<void>;
-  securityExport(id: string, format: 'json' | 'pdf'): Promise<string | null>;
   onSecurity(callback: (scan: SecurityScanDetail) => void): () => void;
   performanceState(): Promise<PerformanceState>;
   performanceRead(id: string): Promise<PerformanceSession>;

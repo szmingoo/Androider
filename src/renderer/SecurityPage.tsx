@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileText, Loader2, ShieldAlert, Square } from 'lucide-react';
+import { FileText, Loader2, ShieldAlert, Square } from 'lucide-react';
 import type { Device, SecurityScan, SecurityScanDetail, SecuritySeverity } from '../shared/types';
 import { SecurityTestConfig } from './SecurityTestConfig';
 import { chineseMobSF } from '../shared/mobsf-chinese';
@@ -82,7 +82,6 @@ export function SecurityPage({ devices, devicesBusy, refreshDevices, preferredPa
       setRecord(next); setActiveId('');
     });
   }
-  async function exportReport(format: 'json' | 'pdf') { const file = record && await api.securityExport(record.id, format); if (file) notice('报告已下载'); }
   return <div className="security-page">
     <div className="page-heading">
       <div><div className="eyebrow">应用专项测试</div><h1>安全扫描</h1><p>检查已安装应用的 APK，通过 MobSF 进行静态安全分析。</p></div>
@@ -115,9 +114,7 @@ export function SecurityPage({ devices, devicesBusy, refreshDevices, preferredPa
         <section className="security-results">
           <header><h2>{record.staticError ? '扫描报告' : 'MobSF 静态扫描结果'} <small>{record.findingCount} 项</small></h2><div className="button-group">
             <button className="button" disabled={busy} onClick={() => void attempt(() => api.securityReport(record.id, 'html'))}><FileText size={14}/>查看报告</button>
-            <button className="button" disabled={busy || !record.pdfReady} onClick={() => void attempt(() => api.securityReport(record.id, 'pdf'))}>MobSF PDF</button>
-            <button className="button" disabled={busy} onClick={() => void attempt(() => exportReport('json'))}><Download size={14}/>导出 JSON</button>
-            <button className="button" disabled={busy || !record.pdfReady} onClick={() => void attempt(() => exportReport('pdf'))}>下载 MobSF PDF</button>
+            <button className="button" disabled={busy || !record.pdfReady} onClick={() => void attempt(() => api.securityReport(record.id, 'pdf'))}>查看MobSF报告</button>
           </div></header>
           {record.findingCount === 0 && !record.staticError ? <div className="security-no-findings">本次 MobSF 静态扫描结果没有问题。</div> : <>
             <div className="security-filters"><input aria-label="搜索安全检查项" placeholder="搜索风险、描述或文件路径" value={search} onChange={event => setSearch(event.target.value)}/></div>

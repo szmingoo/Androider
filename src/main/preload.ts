@@ -106,7 +106,6 @@ const api: Api = {
   securityRead: id => ipcRenderer.invoke('security:read', id),
   securityCancel: id => ipcRenderer.invoke('security:cancel', id),
   securityReport: (id, format) => ipcRenderer.invoke('security:report', id, format),
-  securityExport: (id, format) => ipcRenderer.invoke('security:export', id, format),
   onSecurity: callback => { const listener = (_event: unknown, record: any) => callback(record); ipcRenderer.on('security:update', listener); return () => ipcRenderer.removeListener('security:update', listener); },
   performanceState: () => ipcRenderer.invoke('performance:state'),
   performanceRead: id => ipcRenderer.invoke('performance:read', id),
