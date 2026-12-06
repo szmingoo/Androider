@@ -355,7 +355,7 @@ function CaseRunDialog({ ids, kind, devices, devicesBusy, refreshDevices, onClos
     : !valid && chosenPackage ? '所选应用未安装在此实例中，请重新选择。'
     : !valid ? '请选择已安装的应用。' : '');
   const submit = () => { if (device && valid) onStart(device.id, chosenPackage); };
-  return <Modal title={kind === 'single' ? '执行用例' : '执行选中用例'} subtitle={`共 ${ids.length} 条 · 选择 MuMu 实例与被测应用`} onClose={onClose}
+  return <Modal title={kind === 'single' ? '执行用例' : '执行选中用例'} subtitle={`共 ${ids.length} 条 · 选择 MuMu 实例与被测应用`} className="case-run-dialog" onClose={onClose}
     footer={<><button className="button" onClick={onClose}>取消</button><button className="button primary" disabled={!device || !valid} onClick={submit}><Play size={15}/>开始执行</button></>}>
     <form onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="regression-target-fields">
