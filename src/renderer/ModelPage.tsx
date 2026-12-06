@@ -30,16 +30,26 @@ export function ModelPage({ initial, migration, onSave, notice }: {
     finally { setPending(undefined); }
   }
 
-  // 部署成功后自动落盘：把部署结果合并进当前配置并保存，避免只回填界面、settings.json 仍是旧值。
-  async function saveDeployed(kind: ModelKind, deployed: LmStudioDeployResult) {
-    const nextModel = { baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey };
+  // 自动落盘：合并指定卡片的模型配置并保存，避免只回填界面、settings.json 仍是旧值。
+  async function persistModel(kind: ModelKind, nextModel: WorkspaceModel) {
     const saved = await onSave({
       ...initial,
       model: kind === 'vision' ? nextModel : vision,
-      textModel: kind === 'text' ? nextModel : (text.model.trim() ? text : undefined)
+      textModel: kind === 'text' ? (nextModel.model.trim() ? nextModel : undefined) : (text.model.trim() ? text : undefined)
     });
     setVision(saved.model); setText(saved.textModel ?? emptyTextModel);
     return saved;
+  }
+
+  // 部署成功后自动落盘
+  async function saveDeployed(kind: ModelKind, deployed: LmStudioDeployResult) {
+    return persistModel(kind, { baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey });
+  }
+
+  // 测试连接成功后自动落盘
+  async function saveTested(kind: ModelKind, tested: WorkspaceModel) {
+    await persistModel(kind, tested);
+    notice('连接成功，模型配置已自动保存');
   }
 
   return <>
@@ -51,18 +61,19 @@ export function ModelPage({ initial, migration, onSave, notice }: {
     {migration && <p className="form-note" role="status"><CircleHelp size={15}/>{migration}</p>}
     {error && <p className="error-banner" role="alert">{error}</p>}
     <div className="model-config-layout">
-      <ModelConnection kind="vision" model={vision} setModel={setVision} pending={pending} setPending={setPending} deployProgress={deployProgress.vision} onDeployed={saveDeployed}/>
-      <ModelConnection kind="text" model={text} setModel={setText} pending={pending} setPending={setPending} deployProgress={deployProgress.text} onDeployed={saveDeployed}/>
+      <ModelConnection kind="vision" model={vision} setModel={setVision} pending={pending} setPending={setPending} deployProgress={deployProgress.vision} onDeployed={saveDeployed} onTested={saveTested}/>
+      <ModelConnection kind="text" model={text} setModel={setText} pending={pending} setPending={setPending} deployProgress={deployProgress.text} onDeployed={saveDeployed} onTested={saveTested}/>
     </div>
   </>;
 }
 
-function ModelConnection({ kind, model, setModel, pending, setPending, deployProgress, onDeployed }: {
+function ModelConnection({ kind, model, setModel, pending, setPending, deployProgress, onDeployed, onTested }: {
   kind: ModelKind; model: WorkspaceModel; setModel: React.Dispatch<React.SetStateAction<WorkspaceModel>>;
   pending: 'save' | { kind: ModelKind; action: ModelAction } | undefined;
   setPending: (value?: 'save' | { kind: ModelKind; action: ModelAction }) => void;
   deployProgress?: { message: string; state: LmStudioDeployProgress['state'] };
   onDeployed: (kind: ModelKind, deployed: LmStudioDeployResult) => Promise<Settings>;
+  onTested: (kind: ModelKind, model: WorkspaceModel) => Promise<void>;
 }) {
   const [models, setModels] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
@@ -147,7 +158,12 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
       {reply && <div className="connection-reply" role="status"><CheckCircle2 size={16}/><span>{reply}</span></div>}
       <footer><span className="muted">API Key 使用 Windows 凭据加密保存。</span>
         <div className="model-actions">
-          <button className="button" disabled={!!pending || !canTest} onClick={() => void task('test', async () => setReply(await api.testModel(model, kind)))}>
+          <button className="button" disabled={!!pending || !canTest} onClick={() => void task('test', async () => {
+            const message = await api.testModel(model, kind);
+            setReply(message);
+            try { await onTested(kind, model); }
+            catch (cause) { setError(`连接成功，但自动保存失败：${errorText(cause)}`); }
+          })}>
             {busy === 'test' ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}测试连接
           </button>
         </div>
