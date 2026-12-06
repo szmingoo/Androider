@@ -9,6 +9,9 @@ import { usesMiniCpmAdapter, usesGemmaVisionAdapter, midsceneModelFamily } from 
 import type { CaseProgress, Settings, TestCase } from '../shared/types';
 import type { RegressionStep } from '../shared/regression';
 
+// 截图在送给视觉模型前缩小，降低 token 与推理耗时；Midscene 会自动把模型返回的坐标换算回逻辑坐标。
+const SCREENSHOT_SHRINK_FACTOR = 2;
+
 process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; adbPath: string; reportDir: string; yaml?: string; yamlLaunch?: string; resetScroll?: boolean }) => {
   const { testCase, settings, deviceId, adbPath, reportDir, yaml, yamlLaunch, resetScroll } = input;
   const launchPackage = yaml !== undefined ? yamlLaunch : settings.packageName;
@@ -68,6 +71,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
       ...(displayIndex ? { displayId: displayIndex, usePhysicalDisplayIdForScreenshot: true } : {}),
       generateReport: true, outputFormat: 'single-html', autoPrintReportMsg: false,
       reportFileName: `case-${testCase.id}`, cache: false,
+      screenshotShrinkFactor: SCREENSHOT_SHRINK_FACTOR,
       exposeRunAdbShellAction: yaml !== undefined || !miniCpm,
       ...(miniCpm ? { createOpenAIClient: async (client: any) => createMiniCpmClient(client, log, captureUi), replanningCycleLimit: 30 } : {}),
       ...(yaml !== undefined && !model.model ? { createOpenAIClient: async () => { throw new Error('此步骤需要视觉模型，请先在模型配置中选择模型。'); } } : {}),
