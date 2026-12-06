@@ -196,4 +196,16 @@
 .drawer-head p{font-size:11px;color:#b299c3;margin-top:8px;line-height:1.6;overflow-wrap:anywhere}
 .drawer-body{padding:22px 26px;overflow:auto;flex:1}
 .drawer-footer{padding:16px 26px;display:flex;gap:10px;align-items:center;justify-content:flex-end;background:#fcfaff;border-top:1px solid #f0e8f6;flex:none}
+.case-table .status-col{width:92px}
+.case-table{min-width:880px}
+.case-status{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:5px;background:#f6f3fb;color:#a08ab9;font-size:10px;white-space:nowrap;line-height:16px}
+.case-status::before{content:'';width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0}
+.case-status.running{background:#f1eafa;color:#8a63bd}
+.case-status.running::before{display:none}
+.case-status.passed{background:#f1f9f4;color:#6fa287}
+.case-status.failed{background:#fcf2f8;color:#bd809a}
+.case-status.partial{background:#fff7e8;color:#b58a56}
+.case-status.stopped{background:#fff5eb;color:#b58a56}
+.case-status.skipped{background:#f4f2f8;color:#a8a0b3}
+.case-status.waiting{background:#f8f5fc;color:#b0a0c2}
 

@@ -60,13 +60,10 @@ try {
   assert.equal(await page.locator('#settings-navigation .nav-item').count(), 8);
   await page.locator('#settings-navigation').getByRole('button', { name: 'GitLab 配置', exact: true }).click();
   await page.getByRole('heading', { name: 'GitLab 配置', exact: true }).waitFor();
-  assert.equal(await page.getByRole('button', { name: '部署 OCR', exact: true }).count(), 0);
-  await page.locator('#settings-navigation').getByRole('button', { name: 'OCR 配置', exact: true }).click();
-  await page.getByRole('heading', { name: 'OCR 配置', exact: true }).waitFor();
-  await page.getByRole('button', { name: '部署 OCR', exact: true }).waitFor();
-  await page.getByLabel('部署位置').selectOption('remote');
-  await page.getByLabel('SSH 地址').waitFor();
-  assert.equal(await page.getByRole('button', { name: '部署 OCR', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: '部署本地环境', exact: true }).count(), 0);
+  await page.locator('#settings-navigation').getByRole('button', { name: '扫描服务配置', exact: true }).click();
+  await page.getByRole('heading', { name: '扫描服务配置', exact: true }).waitFor();
+  await page.getByRole('button', { name: '部署本地环境', exact: true }).waitFor();
   await page.locator('#code-scan-navigation').getByRole('button', { name: '代码审查', exact: true }).click();
   await page.getByRole('button', { name: '新建审查', exact: true }).click();
   await page.getByLabel('GitLab MR 链接').fill('https://gitlab.example.com/group/project/-/merge_requests/1');
@@ -190,6 +187,9 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.case-table tbody tr').length === 3);
   assert.deepEqual(await page.locator('.case-number').allTextContents(), ['001', '002', '003']);
   for (const action of ['执行', '修改', '删除', '查看报告']) assert.equal(await page.locator('.case-table').getByRole('button', { name: action, exact: true }).count(), 3);
+  assert.equal(await page.locator('.case-table').getByRole('columnheader', { name: '执行状态' }).count(), 1);
+  assert.equal(await page.locator('.case-table tbody .case-status').count(), 3);
+  assert.deepEqual(await page.locator('.case-table tbody .case-status').allTextContents(), ['未执行', '未执行', '未执行']);
   await page.screenshot({ path: path.join(root, 'test-results', '03-cases-generated.png') });
   await page.getByLabel('搜索用例').fill('错误密码');
   assert.equal(await page.locator('.case-table tbody tr').count(), 1);
