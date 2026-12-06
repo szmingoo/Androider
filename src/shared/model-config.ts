@@ -66,9 +66,16 @@ export function usesMiniCpmAdapter({ model, legacyFamily }: WorkspaceModel) {
   return legacyFamily === 'minicpm-v' || /mini[-_]?cpm/i.test(model);
 }
 
+// Midscene has no dedicated gemma adapter but requires a non-empty family on Android.
+// Borrow glm-v (bbox xy normalized by 1000), then drop GLM-only request params in worker.
+export function usesGemmaVisionAdapter({ model }: WorkspaceModel) {
+  return /gemma/i.test(model);
+}
+
 // A missing family selects Midscene's generic vision adapter.
 export function midsceneModelFamily(config: WorkspaceModel) {
   if (usesMiniCpmAdapter(config)) return 'qwen3-vl'; // The MiniCPM adapter emits this format for Midscene.
+  if (usesGemmaVisionAdapter(config)) return 'glm-v'; // Borrow glm-v so locate works; GLM-only params are disabled in worker.
   const { legacyFamily } = config;
   const id = config.model.toLowerCase().replace(/_/g, '-');
   // 豆包的推理接入点 ID 以 ep- 开头，无法只靠地址判断；模型名命中 doubao/ep- 时也能正确推断。

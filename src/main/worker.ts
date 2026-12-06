@@ -5,7 +5,7 @@ import { redact } from './domain';
 import { createMiniCpmClient, executeMiniCpmSteps } from './minicpm';
 import { captureUiSnapshot } from './android-ui';
 import { scaleRegressionGestures } from './regression-recorder';
-import { usesMiniCpmAdapter, midsceneModelFamily } from '../shared/model-config';
+import { usesMiniCpmAdapter, usesGemmaVisionAdapter, midsceneModelFamily } from '../shared/model-config';
 import type { CaseProgress, Settings, TestCase } from '../shared/types';
 import type { RegressionStep } from '../shared/regression';
 
@@ -27,6 +27,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
     progress(currentProgress);
     const model = settings.model;
     const miniCpm = usesMiniCpmAdapter(model);
+    const gemma = usesGemmaVisionAdapter(model);
     const family = midsceneModelFamily(model);
     process.env.MIDSCENE_RUN_DIR = reportDir;
     const adbServerPort = process.env.ANDROID_ADB_SERVER_PORT;
@@ -46,6 +47,12 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
         MIDSCENE_MODEL_API_KEY: model.apiKey || 'local-no-key',
         MIDSCENE_MODEL_NAME: model.model,
         ...(family ? { MIDSCENE_MODEL_FAMILY: family } : {}),
+        // Gemma has no dedicated adapter; it borrows glm-v for bbox localization.
+        // GLM-only request params must be disabled or the OpenAI-compatible server rejects them.
+        ...(gemma ? {
+          MIDSCENE_MODEL_REASONING_ENABLED: 'default',
+          MIDSCENE_MODEL_RESPONSE_FORMAT: 'none'
+        } : {}),
         MIDSCENE_MODEL_TIMEOUT: String(Math.min(settings.caseTimeout * 1000, 180000))
       } } : yaml !== undefined ? { modelConfig: {
         // Midscene requires these metadata fields even for a pure ADB workflow.

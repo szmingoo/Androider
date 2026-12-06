@@ -9,7 +9,7 @@ const directory = path.join(process.cwd(), '.test-data', `provider-infer-${Date.
 fs.mkdirSync(directory, { recursive: true });
 const bundle = path.join(directory, 'model-config.mjs');
 await build({ entryPoints: ['src/shared/model-config.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm' });
-const { isLocalModelUrl, midsceneModelFamily } = await import(pathToFileURL(bundle).href);
+const { isLocalModelUrl, midsceneModelFamily, usesGemmaVisionAdapter } = await import(pathToFileURL(bundle).href);
 
 test('isLocalModelUrl 识别所有本地与内网部署地址', () => {
   const local = [
@@ -37,6 +37,8 @@ test('midsceneModelFamily 按模型名推断主流模型族，任意部署工具
     ['qwen3-vl-8b-instruct', 'qwen3-vl'],
     ['qwen2.5-vl-7b', 'qwen2.5-vl'],
     ['glm-4.6v-flash', 'glm-v'],
+    ['gemma-3-4b-it', 'glm-v'],
+    ['gemma-3-27b-it', 'glm-v'],
     ['deepseek-chat', 'deepseek'],
     ['gpt-4.1-mini', 'undefined']
   ];
@@ -44,4 +46,16 @@ test('midsceneModelFamily 按模型名推断主流模型族，任意部署工具
     const got = midsceneModelFamily({ baseUrl: 'http://localhost:11434/v1', model, apiKey: '' });
     assert.equal(got ?? 'undefined', expected, `${model} 的适配器推断不正确`);
   }
+});
+
+test('gemma 视觉模型借用 glm-v 适配器时标记需要关闭 GLM 专属参数', () => {
+  assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'gemma-3-4b-it', apiKey: '' }), true);
+  assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'GEMMA-3-4B', apiKey: '' }), true);
+  assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen3-vl-8b-instruct', apiKey: '' }), false);
+  assert.equal(usesGemmaVisionAdapter({ baseUrl: 'http://127.0.0.1:1234/v1', model: 'glm-4.6v-flash', apiKey: '' }), false);
+});
+
+test('worker 在 gemma 分支关闭 GLM 专属 thinking / response_format 参数', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src', 'main', 'worker.ts'), 'utf8');
+  assert.match(source, /\.\.\.\(gemma \? \{[\s\S]*?MIDSCENE_MODEL_REASONING_ENABLED: 'default'[\s\S]*?MIDSCENE_MODEL_RESPONSE_FORMAT: 'none'[\s\S]*?\} : \{\}\)/, 'gemma 分支须关闭 GLM 专属参数');
 });
