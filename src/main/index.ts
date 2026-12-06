@@ -738,6 +738,13 @@ function registerIpc() {
 
 function snapshot() { return { project: store.project, settings: store.settings, runs: store.runs, prompt: store.prompt(), promptPath: store.promptPath, dataPath: store.dataPath, database: database.state(), credentialWarnings: store.credentialWarnings, modelMigration: store.modelMigration, serviceConnections: serviceConnections?.status }; }
 async function refreshDatabase(activate = false) {
+  if (!database.initialized) {
+    if (activate && !database.config.enabled) {
+      store.atomic('local-workspace.json', JSON.stringify({ project: store.project, runs: store.runs }));
+      database.enable();
+    }
+    store.save(); return;
+  }
   for (const id of [...store.pendingRunIds]) {
     const run = store.runs.find(r => r.id === id);
     if (run) await database.persistRun(run);

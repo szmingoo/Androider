@@ -11,24 +11,28 @@ import { writeReports } from './reports';
 import type { DatabaseConfig, DatabaseState, Project, Run, SqlResult } from '../shared/types';
 
 export const defaultDatabaseConfig: DatabaseConfig = { host: '127.0.0.1', port: 15432, database: 'appauto', user: 'appauto', password: '', ssl: false, enabled: false };
-const workspaceTables = ['workspace', 'test_cases', 'runs', 'results', 'latest_case', 'latest_batch'].map(name => `appauto_${name}`);
-const missingWorkspaceTables = '当前数据库缺少 appauto 表。请核对连接信息，首次使用时请点击“执行 SQL”手动初始化。';
+const missingWorkspaceTables = '当前数据库无法初始化 appauto 表，请检查账号权限或手动执行“执行 SQL”。';
 const maintenanceDatabases = ['postgres', 'template1'];
 type WorkspaceSchema = { name: string; position: number | null; usable: boolean; writable: boolean; tables: string[]; obsoleteCredentials: boolean };
+
+function tablesFromSql(sql: string) {
+  const tables = [...sql.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(appauto_[A-Za-z0-9_]+)/gi)].map(match => match[1]);
+  return tables.length ? tables : ['workspace', 'test_cases', 'runs', 'results', 'latest_case', 'latest_batch'].map(name => `appauto_${name}`);
+}
 
 function databaseConnectionUnavailable(error: unknown) {
   return error instanceof pg.DatabaseError && ['3D000', '42501', '28000', '55000'].includes(error.code ?? '');
 }
 
-function hasWorkspaceTables(schema: WorkspaceSchema) {
-  return workspaceTables.every(table => schema.tables.includes(table));
+function hasWorkspaceTables(schema: WorkspaceSchema, tables: string[]) {
+  return tables.every(table => schema.tables.includes(table));
 }
 
 function setWorkspaceSchema(client: pg.ClientBase, schema: string) {
   return client.query("SELECT pg_catalog.set_config('search_path', pg_catalog.quote_ident($1), false)", [schema]);
 }
 
-async function findWorkspaceSchema(client: pg.ClientBase, allowCreate: boolean): Promise<WorkspaceSchema> {
+async function findWorkspaceSchema(client: pg.ClientBase, allowCreate: boolean, tables: string[]): Promise<WorkspaceSchema> {
   const { rows } = await client.query<WorkspaceSchema>(`
     SELECT n.nspname AS name, array_position(current_schemas(false), n.nspname) AS position,
            has_schema_privilege(n.oid, 'USAGE') AS usable, has_schema_privilege(n.oid, 'CREATE') AS writable,
@@ -37,19 +41,21 @@ async function findWorkspaceSchema(client: pg.ClientBase, allowCreate: boolean):
                  WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p') AND c.relname::text = ANY($1::text[])) AS tables
     FROM pg_catalog.pg_namespace n
     WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
-    ORDER BY position NULLS LAST, (n.nspname = 'public') DESC, n.nspname`, [workspaceTables]);
+    ORDER BY position NULLS LAST, (n.nspname = 'public') DESC, n.nspname`, [tables]);
   const existing = rows.filter(schema => schema.tables.length > 0);
   const accessible = existing.filter(schema => schema.usable);
-  const complete = accessible.filter(hasWorkspaceTables);
+  const complete = accessible.filter(schema => hasWorkspaceTables(schema, tables));
   const candidates = complete.length ? complete : accessible;
   const preferred = candidates.find(schema => schema.position !== null || schema.name === 'public');
   if (preferred) return preferred;
   if (candidates.length === 1) return candidates[0];
   if (candidates.length > 1) throw new Error('数据库中有多套 appauto 表。请让管理员将要使用的 schema 加入该账号的 search_path。');
   if (existing.length) throw new Error('数据库已有 appauto 表，但当前账号无法访问对应 schema。请联系管理员授予 USAGE 和表访问权限。');
-  if (!allowCreate) throw new Error(missingWorkspaceTables);
-  const target = rows.find(schema => schema.usable && schema.writable && (schema.position !== null || schema.name === 'public'));
-  if (!target) throw new Error('已连接 PostgreSQL，但当前账号无法创建 appauto 表。请在可用 schema 中授予 USAGE、CREATE 权限，或由管理员预先初始化并授权。');
+  const preferredTarget = rows.find(schema => schema.usable && (allowCreate ? schema.writable : true) && (schema.position !== null || schema.name === 'public'));
+  const target = preferredTarget ?? (allowCreate ? undefined : rows.find(schema => schema.usable));
+  if (!target) throw new Error(allowCreate
+    ? '已连接 PostgreSQL，但当前账号无法创建 appauto 表。请在可用 schema 中授予 USAGE、CREATE 权限，或由管理员预先初始化并授权。'
+    : missingWorkspaceTables);
   return target;
 }
 
@@ -74,7 +80,9 @@ export class Database {
   private schema?: string;
   private credentialError?: string;
   private unreadablePassword?: string;
+  private workspaceTables: string[];
   constructor(private dataPath: string, public sqlPath: string) {
+    this.workspaceTables = tablesFromSql(fs.readFileSync(sqlPath, 'utf8'));
     const file = path.join(dataPath, 'database.json');
     if (fs.existsSync(file)) {
       const config = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -186,12 +194,12 @@ export class Database {
         await this.createDatabase(config);
         client = await this.connectClient(config);
       }
-      let schema = await findWorkspaceSchema(client, allowCreate);
+      let schema = await findWorkspaceSchema(client, allowCreate, this.workspaceTables);
       if (await this.workspaceNeedsSetup(client, schema)) {
         // Keep detection and any schema changes serialized across application clients.
         await client.query('SELECT pg_advisory_lock(76123581)');
         try {
-          schema = await findWorkspaceSchema(client, allowCreate);
+          schema = await findWorkspaceSchema(client, allowCreate, this.workspaceTables);
           if (await this.workspaceNeedsSetup(client, schema)) await this.prepareWorkspace(client, schema, allowCreate);
         } finally { await client.query('SELECT pg_advisory_unlock(76123581)').catch(() => undefined); }
       }
@@ -202,10 +210,19 @@ export class Database {
       }
       if (this.schema !== schema.name && this.pool) { await this.pool.end(); this.pool = undefined; }
       this.schema = schema.name;
-      this.connected = true; this.initialized = true; this.error = undefined;
+      this.connected = true; this.initialized = await this.workspaceReady(client, schema.name); this.error = undefined;
     } catch (error: any) {
       this.connected = false; this.initialized = false; this.error = error.message; throw error;
     } finally { await client?.end(); }
+  }
+  private async workspaceReady(client: pg.ClientBase, schema: string) {
+    const { rows } = await client.query<{ count: number }>(`
+      SELECT count(*)::int AS count FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND c.relname = ANY($2::text[])`, [schema, this.workspaceTables]);
+    return rows[0].count === this.workspaceTables.length
+      && await this.hasCaseNames(client, schema)
+      && await this.hasDefaultWorkspace(client, schema);
   }
   private async hasCaseNames(client: pg.ClientBase, schema: string) {
     const { rows } = await client.query<{ count: number }>(`
@@ -219,16 +236,17 @@ export class Database {
     return result.rows.length > 0;
   }
   private async workspaceNeedsSetup(client: pg.ClientBase, schema: WorkspaceSchema) {
-    return !workspaceTables.every(table => schema.tables.includes(table))
+    return !this.workspaceTables.every(table => schema.tables.includes(table))
       || !await this.hasCaseNames(client, schema.name) || !await this.hasDefaultWorkspace(client, schema.name);
   }
   private async prepareWorkspace(client: pg.ClientBase, schema: WorkspaceSchema, allowCreate: boolean) {
-    const missingTables = !hasWorkspaceTables(schema);
-    if (missingTables && !allowCreate) throw new Error(missingWorkspaceTables);
+    const missingTables = !hasWorkspaceTables(schema, this.workspaceTables);
     const migration = (name: string) => fs.readFileSync(path.join(path.dirname(this.sqlPath), name), 'utf8');
     try {
       await setWorkspaceSchema(client, schema.name);
       if (missingTables) {
+        // A plain connection only verifies reachability; tables stay untouched until "执行 SQL".
+        if (!allowCreate) return;
         await client.query(fs.readFileSync(this.sqlPath, 'utf8'));
       } else {
         if (!await this.hasCaseNames(client, schema.name)) await client.query(migration('migrate-case-name.sql'));

@@ -52,7 +52,7 @@ export function DatabasePage({ state, deploying, deploymentRevision, onDeploy, o
     </section><section className="config-card database-side">
       <header><span className="stat-icon blue"><FileCode2 size={21}/></span><div><h2>使用 PostgreSQL</h2><p>「测试连接」验证服务器和账号。填写数据库名称后，即可初始化或连接工作空间。</p></div></header>
       <h3>已有 Androider 工作空间</h3><p>直接载入数据库里的用例与最近结果。本地工作空间保留在当前电脑，断开数据库后恢复。</p>
-      <h3>首次在该数据库使用 Androider</h3><p>点击「执行 SQL」初始化 Androider 表。目标数据库缺失时会先创建数据库，已有库直接使用。账号需要相应的建库或建表权限。</p>
+      <h3>首次在该数据库使用 Androider</h3><p>「连接并使用」只验证数据库是否能连通，不检查也不创建表；连上后点「执行 SQL」初始化 Androider 表和字段。目标数据库不存在时会先创建数据库，已有库直接使用。脚本可重复执行，不会清空已有数据。</p>
       <button className="button" disabled={disabled} onClick={() => void task('initialize', async () => {
         setReply('');
         await save(); const next = await api.databaseInitialize(); setDraft(next.database.config); setPasswordVisible(false); onState(next);
