@@ -70,10 +70,11 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
     setReply(''); setError('');
   }
   function clearLists() { setModels([]); }
-  async function task(actionName: ModelAction, action: () => Promise<void>) {
+  // deploy/stop 有专属进度条反馈错误，不再写入通用 banner，避免同一错误显示两处。
+  async function task(actionName: ModelAction, action: () => Promise<void>, reportByProgress = false) {
     setPending({ kind, action: actionName }); setReply(''); setError('');
     try { await action(); }
-    catch (cause) { setError(errorText(cause)); }
+    catch (cause) { if (!reportByProgress) setError(errorText(cause)); }
     finally { setPending(undefined); }
   }
 
@@ -85,11 +86,11 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
             update({ baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey });
             clearLists();
             setReply(`${deployed.model} 已部署并加载，模型信息已自动填写。点击“保存配置”后生效。`);
-          })}>{busy === 'deploy' ? <Loader2 size={15} className="spin"/> : <Download size={15}/>}部署 LM Studio 模型</button>
+          }, true)}>{busy === 'deploy' ? <Loader2 size={15} className="spin"/> : <Download size={15}/>}部署 LM Studio 模型</button>
           <button className="button" disabled={!!pending} title="仅从 LM Studio 内存中卸载模型，不会删除已下载的模型文件" onClick={() => void task('stop', async () => {
             const stopped = await api.stopLmStudioModel(kind);
             setReply(stopped.message);
-          })}>{busy === 'stop' ? <Loader2 size={15} className="spin"/> : <Power size={15}/>}停运 LM Studio 模型</button>
+          }, true)}>{busy === 'stop' ? <Loader2 size={15} className="spin"/> : <Power size={15}/>}停运 LM Studio 模型</button>
         </div>
       </header>
       {deployProgress && <p className={`form-note deploy-progress ${deployProgress.state}`} role="status">

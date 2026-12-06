@@ -1,10 +1,10 @@
 param(
     [ValidateRange(1, 262144)]
-    [int]$ContextLength = 32768,
+    [int]$ContextLength = 16384,
     [ValidateRange(1, 2147483647)]
     [int]$Parallel = 1,
     [ValidateRange(1, 2147483647)]
-    [int]$EvalBatchSize = 2048,
+    [int]$EvalBatchSize = 1024,
     [ValidateRange(1, 2147483647)]
     [int]$PhysicalBatchSize = 512,
     [bool]$FlashAttention = $true,
