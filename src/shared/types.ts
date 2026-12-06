@@ -191,7 +191,7 @@ export interface Api extends RegressionApi, ApkDiffApi, CodeScanApi {
   stabilityReport(id: string, native?: boolean): Promise<void>;
   stabilityFolder(id: string): Promise<void>;
   onStability(callback: (update: StabilityUpdate) => void): () => void;
-  startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch'): Promise<Run>;
+  startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string): Promise<Run>;
   stopRun(): Promise<void>;
   openReport(runId: string, caseId?: number, deviceId?: string): Promise<void>;
   resultScreenshot(runId: string, caseId: number, deviceId: string): Promise<string>;

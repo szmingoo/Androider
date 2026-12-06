@@ -19,9 +19,28 @@ import { Modal } from './Modal';
 import { codeScanLabels } from '../shared/code-scan';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, Container, Download, FileCode2, FileText, FolderOpen, GitBranch, GitCompareArrows, Images, Layers3, Loader2, MonitorSmartphone, Pencil, Play, Plus, PlugZap, Power, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
-import type { AppState, Project, Settings, Device, MumuInstanceInfo, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
+import type { AppState, Project, Settings, Device, MumuInstanceInfo, Run, TestCase, StabilitySummary, SecurityScan, InstalledApplication } from '../shared/types';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import { caseExecutionStatus } from '../shared/case-status';
+import { PackagePicker } from './PackagePicker';
+
+// 从第一台已选中的在线实例读取已安装应用，供执行设置与执行入口共用（支持下拉查询 + 手输模糊匹配）。
+function useInstalledApps(devices: Device[], selected: string[]) {
+  const [state, setState] = React.useState<{ key: string; apps: InstalledApplication[]; loading: boolean }>({ key: '', apps: [], loading: false });
+  const deviceId = devices.find(device => device.state === 'device' && selected.includes(device.id))?.id ?? '';
+  useEffect(() => {
+    if (!deviceId) { setState({ key: '', apps: [], loading: false }); return; }
+    let cancelled = false;
+    setState(previous => ({ ...previous, key: deviceId, loading: true }));
+    void api.applications(deviceId).then(apps => {
+      if (!cancelled) setState({ key: deviceId, apps, loading: false });
+    }).catch(() => {
+      if (!cancelled) setState({ key: deviceId, apps: [], loading: false });
+    });
+    return () => { cancelled = true; };
+  }, [deviceId]);
+  return { apps: state.key === deviceId ? state.apps : [], loading: Boolean(deviceId) && state.key !== deviceId, hasDevice: Boolean(deviceId) };
+}
 import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
 import './style.css';
 
@@ -70,6 +89,7 @@ function App() {
   const autoSelectDevice = useRef(true);
   const [search, setSearch] = useState('');
   const [selectedCases, setSelectedCases] = useState<number[]>([]);
+  const [runPackage, setRunPackage] = useState('');
   const [pagination, setPagination] = useState(1);
   const [editor, setEditor] = useState<TestCase | 'new' | 'import'>();
   const [draftCase, setDraftCase] = useState({ name: '', steps: '', expected: '' });
@@ -171,6 +191,7 @@ function App() {
   }, []);
   useEffect(() => { setPagination(1); }, [search]);
   useEffect(() => { if (['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page)) setSettingsExpanded(true); }, [page]);
+  const runApps = useInstalledApps(devices, selectedDevices);
   if (!state) return <div className="loading"><Loader2 className="spin"/><p>正在打开测试工作台…</p>{toast && <p className="error-text">{toast.text}</p>}</div>;
   const { project, settings, runs } = state;
   const latestRun = activeRun || runs[0];
@@ -209,7 +230,7 @@ function App() {
     if (!readyDevices.length) { setPage('devices'); throw new Error('请先选择已连接的 MuMu 实例。'); }
     if (!settings.model.model) { setPage('models'); throw new Error('请先配置支持图片输入的模型。'); }
     setStarting(true);
-    try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
+    try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind, runPackage); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
   });
   const saveRequirement = () => saveProject({ ...stateRef.current!.project, requirement, requirementName });
   const generate = () => attempt(async () => {
@@ -273,6 +294,7 @@ function App() {
           <div className="panel-toolbar"><div className="toolbar-title"><h2>用例列表</h2><span className="count-pill">{project.cases.length}</span></div></div>
           <div className="list-controls">
             <div className="search-box"><Search size={17}/><input aria-label="搜索用例" placeholder="搜索编号、名称、操作步骤或预期结果" value={search} onChange={e => setSearch(e.target.value)}/>{search && <button aria-label="清除搜索" onClick={() => setSearch('')}><X size={14}/></button>}</div>
+            <div className="run-app-picker"><PackagePicker label="执行应用" fieldLabel="执行应用" apps={runApps.apps} loading={runApps.loading} value={runPackage} onChange={setRunPackage} clearable hint={runPackage ? '本次执行使用此应用' : `默认：${settings.packageName || '未设置，用例将不自动打开应用'}`}/></div>
             <div className="button-group">
               {selectedCases.length > 0 && <button className="button" disabled={running || starting} onClick={() => void run(selectedCases, 'batch')}><Play size={14}/>执行选中 ({selectedCases.length})</button>}
               <button className="button report-button" disabled={!latestBatch} title="查看最近一次批量报告" onClick={() => latestBatch && void attempt(() => api.openReport(latestBatch.id))}><FileText size={16}/>查看报告</button>
@@ -323,6 +345,7 @@ function DevicePage({ devices, selected, setSelected, busy, connectionError, ref
   const [snapshotBusy, setSnapshotBusy] = useState('');
   const [logsDevice, setLogsDevice] = useState<Device>();
   const [draft, setDraft] = useState(settings);
+  const settingsApps = useInstalledApps(devices, selected);
 
   function refreshInstances() {
     instanceRequest.current ??= api.mumuInstances().then(found => {
@@ -404,7 +427,7 @@ function DevicePage({ devices, selected, setSelected, busy, connectionError, ref
       {!cards.length && <div className="device-empty"><MonitorSmartphone size={35}/><h3>{busy || (!instances && !instanceError) ? '正在检测 MuMu 实例…' : '未检测到模拟器实例'}</h3><p>可在 MuMu 中新建实例，或在下方填写本机 ADB 地址。</p></div>}
     </section>
     <section className="config-card manual-connect"><div><h2>手工连接实例</h2><p>自动检测未找到时，填写 MuMu 实例的本机 ADB 地址。</p></div><div className="input-with-button"><input aria-label="ADB 地址" value={address} onChange={e => setAddress(e.target.value)} placeholder="127.0.0.1:16384"/><button className="button" disabled={connecting} onClick={() => { setConnecting(true); api.connect(address).then(found => { onDevices(found); const target = findDevice(found, address); if (target?.state === 'device') { setSelected(previous => selectedDeviceIds(found, [...previous, target.id])); notice('实例已连接并选中'); } }).catch(error => notice(errorText(error), true)).finally(() => setConnecting(false)); }}>{connecting ? <Loader2 size={15} className="spin"/> : <PlugZap size={15}/>}连接实例</button></div></section>
-    <section className="config-card execution-config"><header><span className="stat-icon purple"><Layers3 size={21}/></span><div><h2>执行设置</h2><p>多实例并行，同一实例内按用例顺序执行。</p></div></header><div className="execution-fields"><label className="field">最大并发实例数<input type="number" min={1} max={16} aria-label="最大并发实例数" value={draft.maxConcurrency} onChange={e => setDraft({ ...draft, maxConcurrency: Number(e.target.value) })}/><small>本地模型算力有限时可调低，范围 1–16。</small></label><label className="field">单条用例超时（秒）<input type="number" min={30} max={3600} value={draft.caseTimeout} onChange={e => setDraft({ ...draft, caseTimeout: Number(e.target.value) })}/><small>超时会终止该条用例，范围 30–3600。</small></label><label className="field">应用包名（可选）<input placeholder="com.example.app" value={draft.packageName} onChange={e => setDraft({ ...draft, packageName: e.target.value })}/><small>填写后每条用例开始时自动打开应用。</small></label></div><footer><label className="checkbox-label"><input type="checkbox" checked={draft.continueOnFailure} onChange={e => setDraft({ ...draft, continueOnFailure: e.target.checked })}/>用例失败后继续执行该实例的后续用例</label><button className="button primary" onClick={() => void saveSettings({ ...settings, maxConcurrency: draft.maxConcurrency, caseTimeout: draft.caseTimeout, packageName: draft.packageName, continueOnFailure: draft.continueOnFailure }).then(() => notice('执行设置已保存')).catch(error => notice(errorText(error), true))}><Check size={16}/>保存执行设置</button></footer></section>
+    <section className="config-card execution-config"><header><span className="stat-icon purple"><Layers3 size={21}/></span><div><h2>执行设置</h2><p>多实例并行，同一实例内按用例顺序执行。</p></div></header><div className="execution-fields"><label className="field">最大并发实例数<input type="number" min={1} max={16} aria-label="最大并发实例数" value={draft.maxConcurrency} onChange={e => setDraft({ ...draft, maxConcurrency: Number(e.target.value) })}/><small>本地模型算力有限时可调低，范围 1–16。</small></label><label className="field">单条用例超时（秒）<input type="number" min={30} max={3600} value={draft.caseTimeout} onChange={e => setDraft({ ...draft, caseTimeout: Number(e.target.value) })}/><small>超时会终止该条用例，范围 30–3600。</small></label><div className="field"><PackagePicker label="应用包名（可选）" fieldLabel="应用包名（可选）" apps={settingsApps.apps} loading={settingsApps.loading} value={draft.packageName} onChange={name => setDraft({ ...draft, packageName: name })} clearable hint="从已安装应用中选择或输入包名；每条用例开始时自动打开应用。"/></div></div><footer><label className="checkbox-label"><input type="checkbox" checked={draft.continueOnFailure} onChange={e => setDraft({ ...draft, continueOnFailure: e.target.checked })}/>用例失败后继续执行该实例的后续用例</label><button className="button primary" onClick={() => void saveSettings({ ...settings, maxConcurrency: draft.maxConcurrency, caseTimeout: draft.caseTimeout, packageName: draft.packageName, continueOnFailure: draft.continueOnFailure }).then(() => notice('执行设置已保存')).catch(error => notice(errorText(error), true))}><Check size={16}/>保存执行设置</button></footer></section>
     {logsDevice && <Modal wide title="实例运行日志" subtitle={`${logsDevice.label} · ${logsDevice.id} · Android 运行日志`} onClose={() => setLogsDevice(undefined)} footer={<button className="button" onClick={() => setLogsDevice(undefined)}>关闭日志</button>}><DeviceLogs key={logsDevice.id} deviceId={logsDevice.id}/></Modal>}
   </>;
 }

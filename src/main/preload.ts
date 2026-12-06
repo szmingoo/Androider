@@ -131,7 +131,7 @@ const api: Api = {
   stabilityReport: (id, native) => ipcRenderer.invoke('stability:report', id, native),
   stabilityFolder: id => ipcRenderer.invoke('stability:folder', id),
   onStability: callback => { const listener = (_event: unknown, update: any) => callback(update); ipcRenderer.on('stability:update', listener); return () => ipcRenderer.removeListener('stability:update', listener); },
-  startRun: (ids, deviceIds, kind) => ipcRenderer.invoke('run:start', ids, deviceIds, kind),
+  startRun: (ids, deviceIds, kind, packageName) => ipcRenderer.invoke('run:start', ids, deviceIds, kind, packageName),
   stopRun: () => ipcRenderer.invoke('run:stop'),
   openReport: (runId, caseId, deviceId) => ipcRenderer.invoke('report:open', runId, caseId, deviceId),
   resultScreenshot: (runId, caseId, deviceId) => ipcRenderer.invoke('result:screenshot', runId, caseId, deviceId),

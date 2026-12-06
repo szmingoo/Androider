@@ -2,9 +2,9 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import type { InstalledApplication } from '../shared/types';
 
-export function PackagePicker({ label, apps, loading, value, onChange, disabled, hint, clearable, required }: {
+export function PackagePicker({ label, apps, loading, value, onChange, disabled, hint, clearable, required, fieldLabel }: {
   label: string; apps: InstalledApplication[]; loading: boolean; value: string; onChange: (name: string) => void;
-  disabled?: boolean; hint?: string; clearable?: boolean; required?: boolean;
+  disabled?: boolean; hint?: string; clearable?: boolean; required?: boolean; fieldLabel?: string;
 }) {
   const id = useId();
   const listId = id + '-list';
@@ -23,7 +23,7 @@ export function PackagePicker({ label, apps, loading, value, onChange, disabled,
     if (open && index >= 0) list.current?.children[index]?.scrollIntoView({ block: 'nearest' });
   }, [open, index]);
   return <div className="field package-picker" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-    <label htmlFor={id}>应用（APK 包名）{required && <span className="required-mark" aria-hidden="true"> *</span>}</label>
+    <label htmlFor={id}>{fieldLabel ?? '应用（APK 包名）'}{required && <span className="required-mark" aria-hidden="true"> *</span>}</label>
     <div className={`package-picker-input${canClear ? ' has-clear' : ''}`}>
       <input id={id} aria-label={label} ref={input} role="combobox" aria-autocomplete="list" autoComplete="off" disabled={disabled} aria-required={required}
         aria-expanded={open && !disabled} aria-controls={listId} aria-activedescendant={open && matches[index] ? listId + '-' + index : undefined}

@@ -628,11 +628,12 @@ function registerIpc() {
   });
   handle('stability:report', async (id, native) => { const error = await shell.openPath(stabilityRunner.reportFile(id, native === true)); if (error) throw new Error(error); });
   handle('stability:folder', async id => { const error = await shell.openPath(stabilityRunner.folder(id)); if (error) throw new Error(error); });
-  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch') => {
+  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string) => {
     checkNoActiveExploration();
     if (!Array.isArray(ids) || !ids.length || ids.length > 2000 || new Set(ids).size !== ids.length) throw new Error('请至少选择一条用例。');
     if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 32 || new Set(deviceIds).size !== deviceIds.length) throw new Error('请在模拟器配置中选择 1–32 个实例。');
     deviceIds.forEach(assertDevice);
+    const runPackage = typeof packageName === 'string' && packageName.trim() ? validatePackageName(packageName) : '';
     checkWorkspaceModel();
     const connected = await listDevices(adbPath);
     for (const id of deviceIds) if (findDevice(connected, id)?.state !== 'device') throw new Error(`实例 ${id} 未就绪，请刷新模拟器连接。`);
@@ -642,7 +643,14 @@ function registerIpc() {
     if (visualComparisons.activeId) throw new Error('页面对比正在执行，请先停止或等待结束。');
     const targets = selectedDeviceIds(connected, deviceIds);
     for (const id of targets) checkPackageOperation(findDevice(connected, id)!);
-    return runner.start(cases, targets, kind);
+    if (runPackage) {
+      for (const id of targets) {
+        if (!(await installedApplications(adbPath, id)).some(app => app.packageName === runPackage)) {
+          throw new Error(`应用 ${runPackage} 未安装在实例 ${id} 中，请先在「安装升级」中安装，或重新选择应用。`);
+        }
+      }
+    }
+    return runner.start(cases, targets, kind, runPackage || undefined);
   });
   handle('run:stop', () => runner.stop());
   handle('report:open', async (runId: string, caseId?: number, deviceId?: string) => {

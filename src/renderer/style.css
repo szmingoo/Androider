@@ -209,3 +209,4 @@
 .case-status.skipped{background:#f4f2f8;color:#a8a0b3}
 .case-status.waiting{background:#f8f5fc;color:#b0a0c2}
 
+.run-app-picker{width:230px;flex-shrink:0}.run-app-picker .package-picker>label,.run-app-picker .package-picker small{font-size:10px;color:#b09bc0}.run-app-picker .package-picker-input input{height:35px;margin-top:0;font-size:11px}.execution-fields .package-picker>label{font-size:11px;color:#937caa;line-height:20px;font-weight:500}.execution-fields .package-picker small{font-size:10px;color:#bdabc9;font-weight:400;line-height:1.8;margin-top:7px}.execution-fields .package-picker-input input{margin-top:7px}
