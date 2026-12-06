@@ -8,6 +8,8 @@ const api = window.api;
 const labels: Record<SecurityScan['status'], string> = { running: '扫描中', completed: '已完成', partial: '部分完成', failed: '扫描失败', cancelled: '已停止', interrupted: '已中断' };
 const severityLabels: Record<SecuritySeverity, string> = { high: '高风险', warning: '警告', low: '低风险', info: '提示', secure: '安全项', unknown: '待确认' };
 const mobsfLevels: SecuritySeverity[] = ['high', 'warning', 'info', 'secure', 'unknown'];
+const phases = ['读取已安装应用', '传送至 MobSF', '静态分析', '保存报告'];
+const phaseIndex: Record<string, number> = { preparing: 0, uploading: 1, scanning: 2, reporting: 3, finished: 4 };
 const time = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false });
 const message = (error: any) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': Error: /, '');
 const upsert = (all: SecurityScan[], record: SecurityScan) => [record, ...all.filter(item => item.id !== record.id)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
@@ -91,13 +93,10 @@ export function SecurityPage({ devices, devicesBusy, refreshDevices, preferredPa
           serviceUrl={serviceUrl} warning={credentialWarning} running={running} busy={busy} loading={loading} otherRunning={otherRunning}
           notice={notice} configure={onConfigure} start={input => void attempt(() => start(api.securityStartCombined(input)))} stop={stop}/>}
     {error && <div className="error-banner" role="alert">{error}</div>}
-    {running && <div className="security-progress" role="status">{[
-      { label: '准备文件', phases: ['preparing', 'uploading'] },
-      { label: '静态分析', phases: ['scanning', 'reporting'] }
-    ].map(({ label, phases: stagePhases }, index, stages) => {
-      const current = Math.max(0, stages.findIndex(stage => stage.phases.includes(record?.phase || 'preparing')));
-      return <div key={label} className={index < current ? 'is-done' : index === current ? 'is-current' : ''}><span>{index + 1}</span>{label}</div>;
-    })}</div>}
+    {running && <div className="security-progress" role="status">{phases.map((phase, index) => {
+      const current = phaseIndex[record?.phase || 'preparing'] ?? 0;
+      return <div key={phase} className={index < current ? 'is-done' : index === current ? 'is-current' : ''}><span>{index + 1}</span>{phase}</div>;
+    })}{record?.phase !== 'preparing' && <small>取消等待仅停止本机接收结果，MobSF 服务端可能继续分析。</small>}</div>}
     <div className="performance-history"><select id="security-record" aria-label="安全扫描记录" value={record?.id || ''} disabled={running || loading || busy || !scans.length} onChange={event => void open(event.target.value)}>{!scans.length && <option value="">暂无安全记录</option>}{scans.map(item => <option key={item.id} value={item.id}>{time(item.startedAt)} · MobSF · {item.fileName} · {labels[item.status]}</option>)}</select></div>
     {record ? <>
       <div className="stability-result-heading">
