@@ -12,11 +12,11 @@ const active = new Set<ModelKind>();
 
 export const lmStudioDeployModels = {
   vision: {
-    key: 'qwen3-vl-8b-instruct',
-    label: 'Qwen3 VL 8B Instruct',
-    downloadUrl: 'https://huggingface.co/lmstudio-community/Qwen3-VL-8B-Instruct-GGUF@q4_k_m',
-    script: 'Qwen3VL-8B.ps1',
-    fallback: /^qwen3[-_.]?vl[-_.]?8b/i,
+    key: 'minicpm-v-4.6',
+    label: 'MiniCPM V 4.6',
+    downloadUrl: 'https://huggingface.co/openbmb/MiniCPM-V-4.6-gguf@q8_0',
+    script: 'MiniCPM-V-4.6.ps1',
+    fallback: /^minicpm[-_.]?v[-_.]?4[-_.]?6/i,
     vision: true
   },
   text: {

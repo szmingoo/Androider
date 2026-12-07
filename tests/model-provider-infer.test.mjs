@@ -35,6 +35,7 @@ test('midsceneModelFamily 按模型名推断豆包接入点，不依赖厂商字
 test('midsceneModelFamily 按模型名推断主流模型族，任意部署工具均生效', () => {
   const cases = [
     ['qwen3-vl-8b-instruct', 'qwen3-vl'],
+    ['minicpm-v-4.6', 'qwen3-vl'],
     ['qwen2.5-vl-7b', 'qwen2.5-vl'],
     ['glm-4.6v-flash', 'glm-v'],
     ['gemma-3-4b-it', 'glm-v'],
