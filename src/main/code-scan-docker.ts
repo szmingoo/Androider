@@ -183,6 +183,16 @@ export function serviceHealthy(config: OcrSettings) {
   return assertService(config).then(() => true, () => false);
 }
 
+const servicePollInterval = 1500;
+
+/** 旧版同步服务直接在 /scan 响应里返回结果；新版异步服务返回 taskId 后用 /result 轮询。 */
+function serviceScanResponse(data: { result?: unknown; error?: string; taskId?: string; accepted?: boolean }):
+  { taskId?: string; result?: unknown; error?: string } {
+  if (data.accepted === true && typeof data.taskId === 'string') return { taskId: data.taskId };
+  if (data.result !== undefined) return { result: data.result };
+  return { error: data.error || '扫描服务未返回报告。' };
+}
+
 export async function runServiceScan(id: string, config: OcrSettings, kind: CodeScanKind,
   variables: NodeJS.ProcessEnv, signal: AbortSignal, onScan: () => void): Promise<{ result?: unknown; error?: string }> {
   signal.throwIfAborted();
@@ -204,12 +214,39 @@ export async function runServiceScan(id: string, config: OcrSettings, kind: Code
       try { detail = String((await response.json() as { error?: string }).error || ''); } catch { /* ignore */ }
       throw new Error(detail || `扫描服务返回异常状态 ${response.status}。`);
     }
-    const data = await response.json() as { result?: unknown; error?: string };
-    if (data.result !== undefined) {
+    let data: { result?: unknown; error?: string; taskId?: string; accepted?: boolean };
+    try { data = await response.json(); } catch { throw new Error('扫描服务返回的内容不是有效 JSON。'); }
+    const submitted = serviceScanResponse(data);
+    if (submitted.taskId) {
+      // 异步模式：任务已由服务端后台线程接管，连接断开不影响它；这里只轮询状态。
       onScan();
-      return { result: data.result };
+      let notFound = 0;
+      while (true) {
+        await new Promise<void>(resolve => setTimeout(resolve, servicePollInterval));
+        controller.signal.throwIfAborted();
+        const polled = await serviceRequest(config, `/result?id=${encodeURIComponent(submitted.taskId)}`, undefined, controller.signal);
+        if (!polled.ok) {
+          if (polled.status === 404 || polled.status === 400) { if (++notFound < 5) continue; }
+          let detail = '';
+          try { detail = String((await polled.json() as { error?: string }).error || ''); } catch { /* ignore */ }
+          throw new Error(detail || `扫描服务返回异常状态 ${polled.status}。`);
+        }
+        const status = await polled.json() as { status?: string; result?: unknown; error?: string };
+        if (status.status === 'completed') return { result: status.result };
+        if (status.status === 'failed' || status.status === 'cancelled') {
+          return { error: status.error || '扫描服务未返回报告。' };
+        }
+        if (status.status !== 'running' && status.status !== 'not_found') {
+          throw new Error('扫描服务返回了未知的任务状态。');
+        }
+        if (status.status === 'not_found' && ++notFound >= 5) throw new Error('扫描服务丢失了任务状态。');
+      }
     }
-    return { error: data.error || '扫描服务未返回报告。' };
+    if (submitted.result !== undefined) {
+      onScan();
+      return { result: submitted.result };
+    }
+    return { error: submitted.error || '扫描服务未返回报告。' };
   } catch (error) {
     if (signal.aborted) throw error;
     if (controller.signal.aborted) throw new Error('扫描服务请求超时。');

@@ -16,6 +16,7 @@
     "test:apk-diff": "node tests/apk-diff-smoke.mjs",
     "test:logs": "node tests/device-logs-smoke.mjs",
     "test:performance": "node tests/performance-smoke.mjs",
+    "test:scan-service-async": "node --test tests/scan-service-async.test.mjs tests/scan-service-async-python.test.mjs",
     "test:stability": "node tests/stability-smoke.mjs",
     "test:stability:recovery": "node tests/stability-recovery.mjs",
     "prepare:kea2": "node scripts/prepare-kea2.mjs",
