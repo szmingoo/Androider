@@ -1,6 +1,5 @@
 node_modules/
 dist/
-release/
 .test-data/
 test-results/
 *.log
