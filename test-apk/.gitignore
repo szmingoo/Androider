@@ -1,5 +1,0 @@
-build/
-*.keystore
-test-results/
-local.properties
-__pycache__/

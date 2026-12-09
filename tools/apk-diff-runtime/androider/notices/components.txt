@@ -1,0 +1,6 @@
+Google smali 3.0.10
+https://github.com/google/smali
+JADX 1.5.7
+https://github.com/skylot/jadx
+Temurin 21.0.13.1+2
+https://adoptium.net/
