@@ -19,6 +19,7 @@ const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image:
 // 扫描服务固定为 HTTP 模式；本机 Docker 常量仍需 local 位置用于镜像构建。
 const serviceBlank: OcrSettings = { ...blank, location: 'service' };
 export const codeScanTimeout = 14400;
+const serviceTaskTimeout = 14600; // 服务端任务硬超时（> App 轮询上限 14500），4 小时兜底释放槽位
 export const localDocker = { ...blank };
 
 function modelUrl(input: string) {
@@ -386,7 +387,8 @@ export class ScannerImages {
       try {
         await docker(localDocker, [
           'run', '--detach', '--name', serviceContainer, '--restart', 'unless-stopped',
-          '--publish', `0.0.0.0:${servicePort}:8090`, '--env', `SCAN_SERVICE_TOKEN=${token}`, serviceImage
+          '--publish', `0.0.0.0:${servicePort}:8090`,
+          '--env', `SCAN_SERVICE_TOKEN=${token}`, '--env', `SCAN_SERVICE_TASK_TIMEOUT=${serviceTaskTimeout}`, serviceImage
         ], 120000);
       } catch (error) {
         const details = String((error as { stderr?: string }).stderr || '').trim().split(/\r?\n/).filter(Boolean).at(-1);
