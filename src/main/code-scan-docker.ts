@@ -18,7 +18,7 @@ const servicePort = 8090;
 const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', sshKeyPath: '', serviceUrl: '', serviceToken: '' };
 // 扫描服务固定为 HTTP 模式；本机 Docker 常量仍需 local 位置用于镜像构建。
 const serviceBlank: OcrSettings = { ...blank, location: 'service' };
-export const codeScanTimeout = 1000;
+export const codeScanTimeout = 14400;
 export const localDocker = { ...blank };
 
 function modelUrl(input: string) {

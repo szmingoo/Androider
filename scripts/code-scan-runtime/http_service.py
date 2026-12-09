@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("SCAN_SERVICE_PORT", "8090"))
 TOKEN = os.environ.get("SCAN_SERVICE_TOKEN", "")
 MAX_CONCURRENCY = max(1, int(os.environ.get("SCAN_SERVICE_CONCURRENCY", "2")))
-TASK_TIMEOUT = max(60, int(os.environ.get("SCAN_SERVICE_TASK_TIMEOUT", "1200")))
+TASK_TIMEOUT = max(60, int(os.environ.get("SCAN_SERVICE_TASK_TIMEOUT", "14600")))
 RESULT_TTL = max(60, int(os.environ.get("SCAN_SERVICE_RESULT_TTL", "900")))
 MAX_BODY = 2 * 1024 * 1024
 EVENT_PREFIX = "AUTOTEST_CODE_REVIEW "
