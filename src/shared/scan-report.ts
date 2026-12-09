@@ -23,6 +23,10 @@ export function chineseProse(value: unknown): value is string {
     && !/\p{Script=Latin}/u.test(value.normalize('NFKC'));
 }
 
+// 变更影响报告会引用代码文件名/符号（拉丁字母），只要含中文即可展示，不能套用 chineseProse 的纯中文要求。
+const hasChinese = (value: unknown): value is string =>
+  typeof value === 'string' && /\p{Script=Han}/u.test(value);
+
 type Guide = [RegExp, string, string, string, string];
 const guides: Guide[] = [
   [/eval-detected/, '动态执行表达式', '若表达式可由外部输入控制，程序可能执行超出预期的操作。',
@@ -229,7 +233,7 @@ function buildReviewReport(row: CodeScanRow, report: CodeScanReport): { title: s
       if (finding.suggestion) findingBlocks.push(p(finding.suggestion, '修改建议'));
     }
   } else findingBlocks.push(p(row.status === 'skipped' ? '无可审查变更' : '本次未取得缺陷审查结果'));
-  const impactBlocks: ReportBlock[] = chineseProse(report.summary)
+  const impactBlocks: ReportBlock[] = hasChinese(report.summary)
     ? report.summary.split('\n').filter(Boolean).map(line => p(line))
     : [p('本次未取得变更影响报告')];
   const sections: ReportSection[] = [
