@@ -27,6 +27,61 @@ export function chineseProse(value: unknown): value is string {
 const hasChinese = (value: unknown): value is string =>
   typeof value === 'string' && /\p{Script=Han}/u.test(value);
 
+// 把模型输出的 Markdown 变更影响文本解析成结构化报告块，避免 # / | / ** 等标记直接裸露。
+const inlineText = (value: string): string => value
+  .replace(/`([^`]+)`/g, '$1')
+  .replace(/\*\*(.+?)\*\*/g, '$1')
+  .replace(/\*(.+?)\*/g, '$1')
+  .trim();
+
+function markdownImpactBlocks(summary: string): ReportBlock[] {
+  const lines = summary.split('\n');
+  const blocks: ReportBlock[] = [];
+  const isDivider = (line: string) => /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(line) && line.includes('-');
+  const splitRow = (line: string): string[] => line.trim()
+    .replace(/^\|/, '').replace(/\|$/, '')
+    .split('|').map(cell => inlineText(cell));
+  let index = 0;
+  while (index < lines.length) {
+    const text = lines[index].trim();
+    if (!text) { index++; continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(text)) { index++; continue; }
+    const heading = /^(#{1,6})\s+(.+)$/.exec(text);
+    if (heading) {
+      blocks.push({ kind: 'heading', text: inlineText(heading[2]) });
+      index++; continue;
+    }
+    if (text.startsWith('|')) {
+      const headers = splitRow(text);
+      index++;
+      while (index < lines.length && isDivider(lines[index])) index++;
+      const rows: ReportText[][] = [];
+      while (index < lines.length && lines[index].trim().startsWith('|')) {
+        const cells = splitRow(lines[index]);
+        while (cells.length < headers.length) cells.push('');
+        rows.push(cells.slice(0, headers.length));
+        index++;
+      }
+      const each = Math.max(8, Math.floor(100 / headers.length));
+      blocks.push({ kind: 'table', headers, rows, widths: headers.map(() => each) });
+      continue;
+    }
+    const list = /^\s*[-*+]\s+(.+)$/.exec(lines[index]);
+    if (list) {
+      blocks.push(p(inlineText(list[1])));
+      index++; continue;
+    }
+    const ordered = /^\s*\d+[.)]\s+(.+)$/.exec(lines[index]);
+    if (ordered) {
+      blocks.push(p(inlineText(ordered[1])));
+      index++; continue;
+    }
+    blocks.push(p(inlineText(text)));
+    index++;
+  }
+  return blocks;
+}
+
 type Guide = [RegExp, string, string, string, string];
 const guides: Guide[] = [
   [/eval-detected/, '动态执行表达式', '若表达式可由外部输入控制，程序可能执行超出预期的操作。',
@@ -234,7 +289,7 @@ function buildReviewReport(row: CodeScanRow, report: CodeScanReport): { title: s
     }
   } else findingBlocks.push(p(row.status === 'skipped' ? '无可审查变更' : '本次未取得缺陷审查结果'));
   const impactBlocks: ReportBlock[] = hasChinese(report.summary)
-    ? report.summary.split('\n').filter(Boolean).map(line => p(line))
+    ? markdownImpactBlocks(report.summary)
     : [p('本次未取得变更影响报告')];
   const sections: ReportSection[] = [
     { title: '审查概况', blocks: [table(['项目', '结果'], info, [24, 76])] },
