@@ -200,6 +200,10 @@ function ReportBlockView({ block }: { block: ReportBlock }) {
   if (block.kind === 'heading') return <h4 className="scan-report-heading">{block.text}</h4>;
   if (block.kind === 'paragraph') return <p className="scan-report-paragraph">
     {block.label && <strong>{block.label}　</strong>}<ReportValue value={block.text}/></p>;
+  if (block.kind === 'code') return <div className="scan-report-code-block">
+    {block.label && <div className="scan-report-code-label">{block.label}</div>}
+    <pre className="scan-report-code"><code>{block.text}</code></pre>
+  </div>;
   return <table className="scan-report-table"><colgroup>{block.widths.map((size, col) => <col key={col} style={{ width: size + '%' }}/>)}</colgroup>
     <thead><tr>{block.headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
     <tbody>{block.rows.map((cells, rowIndex) => <tr key={rowIndex}>{cells.map((cell, col) =>

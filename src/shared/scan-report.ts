@@ -7,10 +7,12 @@ export type ReportText = string | ReportLink[];
 export type ReportBlock =
   | { kind: 'paragraph'; text: ReportText; label?: string }
   | { kind: 'heading'; text: string }
+  | { kind: 'code'; text: string; label?: string }
   | { kind: 'table'; headers: string[]; rows: ReportText[][]; widths: number[] };
 export interface ReportSection { title: string; blocks: ReportBlock[] }
 
 const p = (text: ReportText, label?: string): ReportBlock => ({ kind: 'paragraph', text, label });
+const code = (text: string, label?: string): ReportBlock => ({ kind: 'code', text, label });
 const table = (headers: string[], rows: ReportText[][], widths: number[]): ReportBlock => ({ kind: 'table', headers, rows, widths });
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -34,6 +36,32 @@ const inlineText = (value: string): string => value
   .replace(/\*(.+?)\*/g, '$1')
   .trim();
 
+// 判断是否应作为代码块展示：围栏代码、或多数行命中代码特征（diff 前缀/缩进/赋值/调用/定义/注释）。
+function looksLikeCode(value: string): boolean {
+  const text = value.trim();
+  if (!text) return false;
+  if (/^```/.test(text)) return true;
+  const lines = text.split('\n').filter(line => line.trim());
+  if (lines.length < 2) return /^\s*(def |class |import |from |[+#-]\s)/.test(text) && !/[\u4e00-\u9fff]{6,}/.test(text);
+  const codeLine = /^(\s{2,}|[+\-]\s|#\s|\/\/|\/\*|\*|def\s|class\s|import\s|from\s|return\s|if\s|for\s|while\s|try:|except|with\s|@|\{|\}|\)|\[|\]|\.\.\.)/;
+  const chinese = (value.match(/[\u4e00-\u9fff]/g) || []).length;
+  const hits = lines.filter(line => codeLine.test(line) || /[=(){}\[\]<>]/.test(line)).length;
+  return hits / lines.length >= 0.6 && chinese / value.length < 0.12;
+}
+
+// 去掉可能的 ``` 围栏（含语言标记），保留内部代码原文与缩进。
+function stripFence(value: string): string {
+  const text = value.trim();
+  const match = /^```[^\n]*\n([\s\S]*?)\n?```$/.exec(text);
+  return match ? match[1] : text;
+}
+
+// 把一段文本转成块：像代码就整段作为代码块（保留换行与缩进），否则普通段落。
+// label 用于“修改建议”这类前缀，代码块中作为标题行渲染。
+function textOrCode(value: string, label?: string): ReportBlock {
+  return looksLikeCode(value) ? code(stripFence(value), label) : p(value, label);
+}
+
 function markdownImpactBlocks(summary: string): ReportBlock[] {
   const lines = summary.split('\n');
   const blocks: ReportBlock[] = [];
@@ -46,6 +74,14 @@ function markdownImpactBlocks(summary: string): ReportBlock[] {
     const text = lines[index].trim();
     if (!text) { index++; continue; }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(text)) { index++; continue; }
+    if (/^```/.test(text)) {
+      const fence: string[] = [];
+      index++;
+      while (index < lines.length && !/^```/.test(lines[index].trim())) { fence.push(lines[index]); index++; }
+      if (index < lines.length) index++;
+      blocks.push(code(fence.join('\n')));
+      continue;
+    }
     const heading = /^(#{1,6})\s+(.+)$/.exec(text);
     if (heading) {
       blocks.push({ kind: 'heading', text: inlineText(heading[2]) });
@@ -284,8 +320,8 @@ function buildReviewReport(row: CodeScanRow, report: CodeScanReport): { title: s
       const location = findingLocation(row, finding);
       findingBlocks.push({ kind: 'heading', text: `${severityLabel(finding.severity)}　${finding.category || '审查发现'}` });
       findingBlocks.push(p(location.text ? [{ text: location.text, href: location.href }] : '未取得源码位置'));
-      if (finding.message) findingBlocks.push(p(finding.message));
-      if (finding.suggestion) findingBlocks.push(p(finding.suggestion, '修改建议'));
+      if (finding.message) findingBlocks.push(textOrCode(finding.message));
+      if (finding.suggestion) findingBlocks.push(textOrCode(finding.suggestion, '修改建议'));
     }
   } else findingBlocks.push(p(row.status === 'skipped' ? '无可审查变更' : '本次未取得缺陷审查结果'));
   const impactBlocks: ReportBlock[] = hasChinese(report.summary)

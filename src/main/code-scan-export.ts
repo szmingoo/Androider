@@ -37,6 +37,21 @@ function cell(content: ReportText, header = false): TableCell {
   });
 }
 
+function codeBlock(block: Extract<ReportBlock, { kind: 'code' }>): Paragraph[] {
+  const result: Paragraph[] = [];
+  if (block.label) result.push(new Paragraph({
+    spacing: { after: 40 },
+    children: [new TextRun({ text: `${block.label}：`, bold: true, color: purple })]
+  }));
+  for (const line of block.text.split('\n')) result.push(new Paragraph({
+    shading: { fill: 'F6F5FA' },
+    spacing: { after: 0, line: 240 },
+    indent: { left: 120 },
+    children: [new TextRun({ text: line || ' ', font: 'Consolas', size: 19, color: '3F3A4A' })]
+  }));
+  return result;
+}
+
 function table(block: Extract<ReportBlock, { kind: 'table' }>): Table {
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -54,6 +69,7 @@ function blockToParagraphs(block: ReportBlock): (Paragraph | Table)[] {
     children: [new TextRun({ text: block.text, bold: true, color: purple, size: 24 })]
   })];
   if (block.kind === 'paragraph') return [paragraph(block)];
+  if (block.kind === 'code') return codeBlock(block);
   return [table(block)];
 }
 
