@@ -3,6 +3,11 @@ import { Database } from 'lucide-react';
 import { DatabasePage } from './DatabasePages';
 import { DeviceLogs } from './DeviceLogs';
 import { InstallationPage } from './InstallationPage';
+import { summarizeInstallation, type InstallationReport } from '../shared/installation';
+import { UninstallationPage } from './UninstallationPage';
+import { WeakNetworkPage } from './WeakNetworkPage';
+import type { WeakNetworkProfileId } from '../shared/weak-network';
+import { summarizeUninstall, type UninstallReport } from '../shared/uninstall';
 import { FigmaConfigPage, VisualComparisonPage } from './VisualComparisonPage';
 import { PerformancePage } from './PerformancePage';
 import { ModelPage } from './ModelPage';
@@ -64,8 +69,8 @@ const settingsNavigation = [
   { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma-config', label: 'Figma 连接配置', icon: PlugZap },
   { id: 'gitlab-config', label: 'GitLab 配置', icon: GitBranch }, { id: 'ocr-config', label: '扫描服务配置', icon: Container }
 ] as const;
-const workspaceLabels = { cases: '测试用例', regression: '录制回放', 'apk-diff': '版本差异', visual: '页面对比', installation: '安装升级',
-  security: '安全扫描', exploration: '探索测试', 'stability-loop': '稳定性测试', performance: '性能监控' } as const;
+const workspaceLabels = { cases: '测试用例', regression: '录制回放', 'apk-diff': '版本差异', visual: '页面对比', installation: '安装升级', uninstall: '卸载应用',
+  security: '安全扫描', exploration: '探索测试', 'stability-loop': '稳定性测试', performance: '性能监控', 'weak-network': '弱网测试' } as const;
 type Page = keyof typeof workspaceLabels | typeof scanNavigation[number]['id'] | typeof settingsNavigation[number]['id'];
 
 function App() {
@@ -86,6 +91,10 @@ function App() {
   const [selectedDevices, setSelectedDevices] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('selectedDevices') || '[]'); } catch { return []; } });
   const [deviceBusy, setDeviceBusy] = useState(false);
   const [deviceError, setDeviceError] = useState('');
+  const [installing, setInstalling] = useState(false);
+  const [installationReport, setInstallationReport] = useState<InstallationReport>();
+  const [uninstalling, setUninstalling] = useState(false);
+  const [uninstallReport, setUninstallReport] = useState<UninstallReport>();
   const deviceRequest = useRef<Promise<void> | null>(null);
   const autoSelectDevice = useRef(true);
   const [search, setSearch] = useState('');
@@ -111,6 +120,30 @@ function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const notice = (text: string, error = false) => setToast({ text, error });
+  async function installOrUpgrade(previewId: string) {
+    setInstalling(true);
+    try {
+      const report = await api.installOrUpgrade(previewId);
+      setInstallationReport(report);
+      const counts = summarizeInstallation(report);
+      notice(`安装升级完成，${counts.verified} 台已核实，${counts.failed} 台失败，${counts.unverified} 台待核实，${counts.skipped} 台未执行。`,
+        Boolean(counts.failed || counts.unverified || counts.skipped));
+    } finally {
+      setInstalling(false);
+    }
+  }
+  async function uninstallApplications(ids: string[], packageName: string) {
+    setUninstalling(true);
+    try {
+      const report = await api.uninstallApplications(ids, packageName);
+      if (!report) return;
+      setUninstallReport(report);
+      const results = summarizeUninstall(report);
+      notice(`卸载完成，${results.passed} 台已核实，${results.failed} 台失败，${results.unverified} 台无法核实。`, !!(results.failed || results.unverified));
+    } finally {
+      setUninstalling(false);
+    }
+  }
   async function deploy(service: LocalService) {
     setDeploying(previous => ({ ...previous, [service]: true }));
     try {
@@ -154,7 +187,11 @@ function App() {
     return api.onRun(run => {
       setActiveRun(run);
       setState(previous => previous ? { ...previous, runs: [run, ...previous.runs.filter(r => r.id !== run.id)] } : previous);
-      if (run.status !== 'running') { void refreshState(); notice(run.status === 'cancelled' ? '测试已停止，报告已保存' : `测试结束：${run.results.filter(r => r.status === 'passed').length} 项通过，${run.results.filter(r => r.status === 'failed').length} 项失败`); }
+      if (run.status !== 'running') {
+        void refreshState();
+        if (run.weakNetwork && run.error) notice(run.error, true);
+        else notice(run.status === 'cancelled' ? '测试已停止，报告已保存' : `测试结束：${run.results.filter(r => r.status === 'passed').length} 项通过，${run.results.filter(r => r.status === 'failed').length} 项失败`);
+      }
     });
   }, []);
   useEffect(() => {
@@ -168,7 +205,7 @@ function App() {
     return () => { stopped = true; clearTimeout(timer); };
   }, []);
   useEffect(() => {
-    if (!['installation', 'performance', 'exploration', 'stability-loop', 'security', 'visual', 'devices'].includes(page)) return;
+    if (!['installation', 'uninstall', 'performance', 'exploration', 'stability-loop', 'security', 'visual', 'weak-network', 'devices'].includes(page)) return;
     void refreshDevices();
   }, [page]);
   useEffect(() => { localStorage.setItem('selectedDevices', JSON.stringify(selectedDevices)); }, [selectedDevices]);
@@ -193,8 +230,11 @@ function App() {
   useEffect(() => { setPagination(1); }, [search]);
   useEffect(() => { if (['models', 'devices', 'database', 'minio-config', 'security-config', 'figma-config'].includes(page)) setSettingsExpanded(true); }, [page]);
   if (!state) return <div className="loading"><Loader2 className="spin"/><p>正在打开测试工作台…</p>{toast && <p className="error-text">{toast.text}</p>}</div>;
-  const { project, settings, runs } = state;
-  const latestRun = activeRun || runs[0];
+  const { project, settings } = state;
+  const runs = state.runs.filter(run => !run.weakNetwork);
+  const ordinaryActiveRun = activeRun?.weakNetwork ? undefined : activeRun;
+  const weakNetworkRun = activeRun?.weakNetwork ? activeRun : state.runs.find(run => run.weakNetwork);
+  const latestRun = (activeRun?.status === 'running' ? activeRun : ordinaryActiveRun) || runs[0];
   const running = latestRun?.status === 'running';
   const readyDevices = devices.filter(d => d.state === 'device' && selectedDevices.includes(d.id));
   const latestBatch = runs.find(r => r.kind === 'batch' && r.status !== 'running');
@@ -232,6 +272,13 @@ function App() {
     setStarting(true);
     try { const started = await api.startRun(ids, deviceIds, kind, packageName); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
   });
+  async function startWeakNetwork(ids: number[], deviceIds: string[], packageName: string, profile: WeakNetworkProfileId) {
+    setStarting(true);
+    try {
+      const started = await api.startWeakNetwork(ids, deviceIds, packageName, profile);
+      setActiveRun(previous => previous?.id === started.id ? previous : started);
+    } finally { setStarting(false); }
+  }
   const startDialogRun = (deviceId: string, packageName: string) => {
     if (!runTarget) return;
     const target = runTarget;
@@ -263,9 +310,11 @@ function App() {
         <button aria-label="录制回放" title={sidebarCollapsed ? "录制回放" : undefined} aria-current={page === "regression" ? "page" : undefined} className={"nav-item" + (page === "regression" ? " active" : "")} onClick={() => setPage("regression")}><RefreshCw size={19}/><span>录制回放</span></button>
         <button aria-label="版本差异" title={sidebarCollapsed ? '版本差异' : undefined} aria-current={page === 'apk-diff' ? 'page' : undefined} className={`nav-item ${page === 'apk-diff' ? 'active' : ''}`} onClick={() => setPage('apk-diff')}><GitCompareArrows size={19}/><span>版本差异</span></button>
         <button aria-label="安装升级" title={sidebarCollapsed ? '安装升级' : undefined} aria-current={page === 'installation' ? 'page' : undefined} className={`nav-item ${page === 'installation' ? 'active' : ''}`} onClick={() => setPage('installation')}><Download size={19}/><span>安装升级</span></button>
+        <button aria-label="卸载应用" title={sidebarCollapsed ? '卸载应用' : undefined} aria-current={page === 'uninstall' ? 'page' : undefined} className={`nav-item ${page === 'uninstall' ? 'active' : ''}`} onClick={() => setPage('uninstall')}><Trash2 size={19}/><span>卸载应用</span></button>
         <button aria-label="安全扫描" title={sidebarCollapsed ? `安全扫描${securityRun ? ' · 扫描中' : ''}` : undefined} aria-current={page === 'security' ? 'page' : undefined} className={`nav-item ${page === 'security' ? 'active' : ''}`} onClick={() => setPage('security')}><ShieldAlert size={19}/><span>安全扫描</span>{securityRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="探索测试" title={sidebarCollapsed ? `探索测试${explorationRun ? ' · 测试中' : ''}` : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={`nav-item ${page === 'exploration' ? 'active' : ''}`} onClick={() => setPage('exploration')}><Search size={19}/><span>探索测试</span>{explorationRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
+        <button aria-label="弱网测试" title={sidebarCollapsed ? '弱网测试' : undefined} aria-current={page === 'weak-network' ? 'page' : undefined} className={`nav-item ${page === 'weak-network' ? 'active' : ''}`} onClick={() => setPage('weak-network')}><Activity size={19}/><span>弱网测试</span>{weakNetworkRun?.status === 'running' && <span className="status-dot pulse"/>}</button>
         <button aria-label="页面对比" title={sidebarCollapsed ? '页面对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={`nav-item ${page === 'visual' ? 'active' : ''}`} onClick={() => setPage('visual')}><Images size={19}/><span>页面对比</span></button>
         <button aria-label="稳定性测试" title={sidebarCollapsed ? '稳定性测试' : undefined} aria-current={page === 'stability-loop' ? 'page' : undefined} className={`nav-item ${page === 'stability-loop' ? 'active' : ''}`} onClick={() => setPage('stability-loop')}><Activity size={19}/><span>稳定性测试</span></button>
         <button aria-label="代码扫描" title={sidebarCollapsed ? '代码扫描' : undefined} className="nav-item settings-parent" aria-expanded={codeScanExpanded}
@@ -283,7 +332,7 @@ function App() {
     <div className="workspace">
       <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/>
         {settingsSection && <>项目设置 <ChevronRight size={14}/></>}{scanSection && <>代码扫描 <ChevronRight size={14}/></>}<span>{pageLabel}</span></div></div></header>
-      {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
+      {running && page !== 'weak-network' && <RunProgressBanner run={latestRun} onOpen={() => latestRun.weakNetwork ? setPage('weak-network') : setRunOpen(true)}/>}
       {explorationRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>探索测试{explorationRun.status === 'starting' ? '准备中' : explorationRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{explorationRun.packageName} · {explorationRun.deviceId}</span><b>{explorationRun.steps} 个探索事件</b><button className="button" onClick={() => setPage('exploration')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>APK 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
       <main className="content">
@@ -309,7 +358,7 @@ function App() {
               <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例</button>
             </div>
           </div>
-          <div className="table-wrap"><table className="case-table"><thead><tr><th className="select-col"><input type="checkbox" aria-label="选择全部可见用例" disabled={!filtered.length} checked={filtered.length > 0 && filtered.every(c => selectedCases.includes(c.id))} onChange={e => setSelectedCases(e.target.checked ? Array.from(new Set([...selectedCases, ...filtered.map(c => c.id)])) : selectedCases.filter(id => !filtered.some(c => c.id === id)))}/></th><th className="number-col">用例编号</th><th className="name-col">用例名称</th><th>操作步骤</th><th className="expected-col">预期结果</th><th className="status-col">执行状态</th><th className="action-col">操作</th></tr></thead><tbody>{visible.map(testCase => { const previousRun = lastCaseRun(testCase.id); const execution = caseExecutionStatus(testCase.id, runs, activeRun); return <tr key={testCase.id}><td><input type="checkbox" aria-label={`选择用例 ${testCase.id}`} checked={selectedCases.includes(testCase.id)} onChange={e => setSelectedCases(e.target.checked ? [...selectedCases, testCase.id] : selectedCases.filter(id => id !== testCase.id))}/></td><td><span className="case-number">{String(testCase.id).padStart(3, '0')}</span></td><td><div className="case-name">{testCase.name}</div></td><td><div className="cell-text">{testCase.steps}</div></td><td><div className="cell-text expected-text">{testCase.expected}</div></td><td><span className={`case-status ${execution.tone}`} title={execution.detail}>{execution.tone === 'running' && <Loader2 size={12} className="spin"/>}{execution.label}</span></td><td><div className="row-actions"><button disabled={running || starting} onClick={() => setRunTarget({ ids: [testCase.id], kind: 'single' })}><Play size={13}/>执行</button><button onClick={() => openEditor(testCase)}><Pencil size={13}/>修改</button><button className="danger" onClick={() => setDeleteCase(testCase)}><Trash2 size={13}/>删除</button><button disabled={!previousRun} onClick={() => previousRun && void attempt(() => api.openReport(previousRun.id, testCase.id))}><FileText size={13}/>查看报告</button></div></td></tr>; })}</tbody></table>{!filtered.length && <div className="empty-state"><div className="empty-art"><ClipboardList size={31}/><span><Sparkles size={13}/></span></div><h3>{search ? '没有找到匹配的用例' : '从第一条测试用例开始'}</h3><p>{search ? '试试其他关键词，或清除搜索。' : '导入需求文档，交给 AI 生成；也可以手工编写。'}</p>{!search && <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例<ArrowRight size={15}/></button>}</div>}</div>
+          <div className="table-wrap"><table className="case-table"><thead><tr><th className="select-col"><input type="checkbox" aria-label="选择全部可见用例" disabled={!filtered.length} checked={filtered.length > 0 && filtered.every(c => selectedCases.includes(c.id))} onChange={e => setSelectedCases(e.target.checked ? Array.from(new Set([...selectedCases, ...filtered.map(c => c.id)])) : selectedCases.filter(id => !filtered.some(c => c.id === id)))}/></th><th className="number-col">用例编号</th><th className="name-col">用例名称</th><th>操作步骤</th><th className="expected-col">预期结果</th><th className="status-col">执行状态</th><th className="action-col">操作</th></tr></thead><tbody>{visible.map(testCase => { const previousRun = lastCaseRun(testCase.id); const execution = caseExecutionStatus(testCase.id, runs, ordinaryActiveRun); return <tr key={testCase.id}><td><input type="checkbox" aria-label={`选择用例 ${testCase.id}`} checked={selectedCases.includes(testCase.id)} onChange={e => setSelectedCases(e.target.checked ? [...selectedCases, testCase.id] : selectedCases.filter(id => id !== testCase.id))}/></td><td><span className="case-number">{String(testCase.id).padStart(3, '0')}</span></td><td><div className="case-name">{testCase.name}</div></td><td><div className="cell-text">{testCase.steps}</div></td><td><div className="cell-text expected-text">{testCase.expected}</div></td><td><span className={`case-status ${execution.tone}`} title={execution.detail}>{execution.tone === 'running' && <Loader2 size={12} className="spin"/>}{execution.label}</span></td><td><div className="row-actions"><button disabled={running || starting} onClick={() => setRunTarget({ ids: [testCase.id], kind: 'single' })}><Play size={13}/>执行</button><button onClick={() => openEditor(testCase)}><Pencil size={13}/>修改</button><button className="danger" onClick={() => setDeleteCase(testCase)}><Trash2 size={13}/>删除</button><button disabled={!previousRun} onClick={() => previousRun && void attempt(() => api.openReport(previousRun.id, testCase.id))}><FileText size={13}/>查看报告</button></div></td></tr>; })}</tbody></table>{!filtered.length && <div className="empty-state"><div className="empty-art"><ClipboardList size={31}/><span><Sparkles size={13}/></span></div><h3>{search ? '没有找到匹配的用例' : '从第一条测试用例开始'}</h3><p>{search ? '试试其他关键词，或清除搜索。' : '导入需求文档，交给 AI 生成；也可以手工编写。'}</p>{!search && <button className="button primary" onClick={() => setGenerationOpen(true)}><Sparkles size={16}/>AI 生成用例<ArrowRight size={15}/></button>}</div>}</div>
           <div className="table-footer"><span>{selectedCases.length ? `已选择 ${selectedCases.length} 条` : `共 ${project.cases.length} 条用例`}{search && ` · 匹配 ${filtered.length} 条`}</span><div className="pagination"><span>每页 30 条</span><button aria-label="上一页" disabled={pagination <= 1} onClick={() => setPagination(pagination - 1)}><ChevronLeft size={16}/></button><span>{Math.min(pagination, pages)} / {pages}</span><button aria-label="下一页" disabled={pagination >= pages} onClick={() => setPagination(pagination + 1)}><ChevronRight size={16}/></button></div></div>
         </section>
         <div className="bottom-note"><span><FileCode2 size={15}/>提示词独立保存在 Markdown 文档中，修改后下次生成自动生效。</span>{latestRun && <button className="text-link" onClick={() => setRunOpen(true)}>{running ? <Loader2 size={14} className="spin"/> : <Activity size={14}/>} {running ? '查看执行进度' : '查看最近执行'}<ArrowRight size={13}/></button>}</div>
@@ -319,7 +368,13 @@ function App() {
        {page === 'minio-config' && <MinioConfigPage/>}
        {page === 'regression' && <RegressionPage devices={devices} preferred={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} configure={() => setPage('minio-config')}/>}
       <div hidden={page !== 'apk-diff'}><ApkDiffPage/></div>
-      {page === 'installation' && <InstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} notice={notice}/>}
+      {page === 'installation' && <InstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} notice={notice}
+        installing={installing} report={installationReport} onInstall={installOrUpgrade}/>}
+      {page === 'uninstall' && <UninstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} notice={notice}
+        uninstalling={uninstalling} report={uninstallReport} onUninstall={uninstallApplications}/>}
+      {page === 'weak-network' && <WeakNetworkPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy}
+        refreshDevices={refreshDevices} notice={notice} cases={project.cases} defaultPackage={settings.packageName}
+        run={weakNetworkRun} runnerBusy={running || starting} onStart={startWeakNetwork}/>}
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'exploration' && <ExplorationPage otherRunning={Boolean(securityRun?.deviceId)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'stability-loop' && <StabilityLoopPage devices={devices} preferredDevices={selectedDevices} preferredPackage={settings.packageName} notice={notice}/>}

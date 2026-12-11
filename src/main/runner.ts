@@ -5,8 +5,10 @@ import { randomUUID, createHash } from 'node:crypto';
 import { redact } from './domain';
 import { writeReports, retainedRuns, cleanOldReports } from './reports';
 import { screenshot } from './adb';
+import { openWeakNetwork } from './weak-network';
 import type { Store } from './store';
 import type { Run, TestCase, Settings } from '../shared/types';
+import type { WeakNetworkRun } from '../shared/weak-network';
 
 export class Runner {
   active?: Run;
@@ -35,9 +37,10 @@ export class Runner {
     if (this.active.logs.length > 600) this.active.logs.splice(0, this.active.logs.length - 600);
     this.update();
   }
-  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', packageName = this.store.settings.packageName): Run {
+  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', packageName = this.store.settings.packageName, weakNetwork?: WeakNetworkRun): Run {
     if (this.active) throw new Error('已有测试正在执行，请先停止或等待完成。');
     const run: Run = { id: randomUUID(), kind, startedAt: new Date().toISOString(), deviceIds, status: 'running', results: deviceIds.flatMap(deviceId => cases.map(c => ({ ...c, deviceId, status: 'pending' as const }))), logs: [] };
+    if (weakNetwork) run.weakNetwork = weakNetwork;
     this.active = run; this.cancelled = false;
     this.store.runs.unshift(run); this.update(true);
     this.completion = this.execute(cases, structuredClone({ ...this.store.settings, packageName })).catch(error => {
@@ -53,11 +56,42 @@ export class Runner {
     await Promise.all(Array.from({ length: Math.min(settings.maxConcurrency, queue.length) }, async () => {
       while (queue.length && !this.cancelled) {
         const deviceId = queue.shift()!;
-        await this.executeDevice(run, cases, deviceId, settings);
+        await this.executeWithNetwork(run, cases, deviceId, settings);
       }
     }));
     for (const result of run.results) if (result.status === 'pending') result.status = 'skipped';
-    run.status = this.cancelled ? 'cancelled' : 'completed'; run.finishedAt = new Date().toISOString();
+    const affected = run.weakNetwork?.devices.filter(device => device.setup === 'failed' || device.restoration === 'unverified');
+    for (const device of run.weakNetwork?.devices ?? []) if (device.setup === 'pending') device.setup = 'skipped';
+    if (affected?.length) run.error = '部分实例未能完成弱网配置、规则核验或网络恢复，请查看逐台记录。';
+    run.status = this.cancelled ? 'cancelled' : affected?.length ? 'failed' : 'completed';
+    run.finishedAt = new Date().toISOString();
+  }
+  private async executeWithNetwork(run: Run, cases: TestCase[], deviceId: string, settings: Settings) {
+    const network = run.weakNetwork;
+    const device = network?.devices.find(device => device.id === deviceId);
+    if (!network) return this.executeDevice(run, cases, deviceId, settings);
+    if (!device) throw new Error('弱网任务缺少实例配置。');
+    device.setup = 'applying';
+    this.log(`[${deviceId}] 正在应用实例网卡限流。`, settings);
+    let lease: Awaited<ReturnType<typeof openWeakNetwork>> | undefined;
+    try {
+      lease = await openWeakNetwork(this.adbPath, device, network.profile, () => this.cancelled);
+      if (this.cancelled) {
+        device.setup = 'applied';
+        return;
+      }
+      await lease.verify();
+      device.setup = 'applied';
+      this.log(`[${deviceId}] 限流规则已核实，网卡 ${device.networkInterface}。`, settings);
+      await this.executeDevice(run, cases, deviceId, settings, lease.verify);
+    } catch (error) {
+      device.setup = this.cancelled && device.restoration === 'not-needed' ? 'skipped' : 'failed';
+      device.detail = redact(error instanceof Error ? error.message : String(error), [settings.model.apiKey]);
+      this.log(`[${deviceId}] ${device.detail}`, settings);
+    } finally {
+      await lease?.close();
+      this.update(true);
+    }
   }
   private async finish(run: Run) {
     try { await this.persist?.(run); }
@@ -75,10 +109,12 @@ export class Runner {
     try { cleanOldReports(this.store.dataPath, before, this.store.runs); }
     catch { /* Windows may still have an old report open. Cleanup can retry later. */ }
   }
-  private async executeDevice(run: Run, cases: TestCase[], deviceId: string, settings: Settings) {
+  private async executeDevice(run: Run, cases: TestCase[], deviceId: string, settings: Settings, verifyNetwork?: () => Promise<void>) {
     const reportDir = path.join(this.store.dataPath, 'reports', run.id, createHash('sha256').update(deviceId).digest('hex').slice(0, 16));
     fs.mkdirSync(reportDir, { recursive: true });
     for (const testCase of cases) {
+      if (this.cancelled) break;
+      if (verifyNetwork) await verifyNetwork();
       if (this.cancelled) break;
       const result = run.results.find(r => r.id === testCase.id && r.deviceId === deviceId)!;
       result.status = 'running'; result.startedAt = new Date().toISOString();
@@ -122,6 +158,15 @@ export class Runner {
         });
         child.send({ testCase, settings, deviceId, adbPath: this.adbPath, reportDir });
       });
+      if (verifyNetwork && !this.cancelled) {
+        try { await verifyNetwork(); }
+        catch (error) {
+          result.status = 'failed';
+          const message = error instanceof Error ? error.message : String(error);
+          result.error = [result.error, `用例结束时弱网条件无法核实：${message}`].filter(Boolean).join('\n');
+          throw error;
+        }
+      }
       if (!settings.continueOnFailure && (result.status as string) === 'failed') {
         for (const queued of run.results) if (queued.deviceId === deviceId && queued.status === 'pending') queued.status = 'skipped';
         this.update();
@@ -132,7 +177,10 @@ export class Runner {
   private kill(child: ChildProcess): Promise<void> {
     return new Promise(resolve => {
       if (!child.pid || child.exitCode !== null) return resolve();
-      if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+      if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 3000 }, error => {
+        if (error && child.exitCode === null) child.kill();
+        resolve();
+      });
       else { child.kill('SIGKILL'); resolve(); }
     });
   }

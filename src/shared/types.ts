@@ -3,6 +3,9 @@ import type { RegressionApi } from './regression';
 import type { ApkDiffApi } from './apk-diff';
 import type { CodeScanApi } from './code-scan';
 import type { StabilityLoopEvidence, StabilityLoopInput, StabilityLoopRecord } from './stability-loop';
+import type { UninstallReport } from './uninstall';
+import type { InstallationApk, InstallationPreview, InstallationReport } from './installation';
+import type { WeakNetworkProfileId, WeakNetworkRun } from './weak-network';
 
 export interface TestCase { id: number; name: string; steps: string; expected: string }
 export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
@@ -15,7 +18,6 @@ export interface MumuInstanceInfo {
 export type DeviceLogBuffer = 'recent' | 'crash';
 export interface DeviceLogSnapshot { deviceId: string; buffer: DeviceLogBuffer; text: string; capturedAt: string; truncated: boolean }
 export interface InstalledApplication { packageName: string }
-export interface InstallationApk { id: string; name: string; size: number }
 export interface PackageOperationResult { deviceId: string; error?: string }
 export interface FigmaConnection { configured: boolean; warning?: string; token?: string; verificationLink?: string }
 export interface ServiceConnectionStatus { configured: boolean; connected: boolean; message?: string }
@@ -112,7 +114,7 @@ export interface StabilityState { activeId?: string; sessions: StabilitySummary[
 export interface StabilityUpdate { session: StabilitySummary; logs?: string[]; sample?: PerformancePoint; performance?: PerformanceSummary }
 export interface CaseProgress { phase: 'preparing' | 'launching' | 'executing' | 'asserting' | 'finishing'; message: string; step?: number; totalSteps?: number }
 export interface CaseResult { id: number; name?: string; steps: string; expected: string; deviceId: string; status: 'pending' | 'running' | 'passed' | 'failed' | 'cancelled' | 'skipped'; error?: string; startedAt?: string; finishedAt?: string; screenshot?: string; report?: string; progress?: CaseProgress }
-export interface Run { id: string; kind: 'single' | 'batch'; startedAt: string; finishedAt?: string; deviceIds: string[]; status: 'running' | 'completed' | 'cancelled' | 'failed'; results: CaseResult[]; logs: string[]; error?: string; persistenceWarning?: string; persistenceNotice?: string }
+export interface Run { id: string; kind: 'single' | 'batch'; startedAt: string; finishedAt?: string; deviceIds: string[]; status: 'running' | 'completed' | 'cancelled' | 'failed'; results: CaseResult[]; logs: string[]; error?: string; persistenceWarning?: string; persistenceNotice?: string; weakNetwork?: WeakNetworkRun }
 export interface Project { name: string; requirementName: string; requirement: string; cases: TestCase[]; nextCaseId: number; revision?: number }
 export interface DatabaseConfig { host: string; port: number; database: string; user: string; password: string; ssl: boolean; enabled: boolean }
 export interface DatabaseState { config: DatabaseConfig; connected: boolean; initialized: boolean; error?: string }
@@ -152,9 +154,12 @@ export interface Api extends RegressionApi, ApkDiffApi, CodeScanApi {
   applications(deviceId: string): Promise<InstalledApplication[]>;
   uninstallableApplications(deviceId: string): Promise<InstalledApplication[]>;
   chooseInstallationApk(): Promise<InstallationApk | null>;
-  installOrUpgrade(deviceId: string, apkId: string): Promise<void>;
+  previewInstallation(deviceIds: string[], apkId: string): Promise<InstallationPreview>;
+  installOrUpgrade(previewId: string): Promise<InstallationReport>;
+  exportInstallationReport(id: string): Promise<boolean>;
   uninstallApplication(deviceId: string, packageName: string): Promise<boolean>;
-  uninstallApplications(deviceIds: string[], packageName: string): Promise<PackageOperationResult[] | null>;
+  uninstallApplications(deviceIds: string[], packageName: string): Promise<UninstallReport | null>;
+  exportUninstallReport(id: string): Promise<boolean>;
   securityState(): Promise<SecurityState>;
   securitySaveConfig(config: SecurityConfig): Promise<SecurityConfig>;
   securityTest(config: SecurityConfig): Promise<string>;
@@ -193,6 +198,8 @@ export interface Api extends RegressionApi, ApkDiffApi, CodeScanApi {
   onStability(callback: (update: StabilityUpdate) => void): () => void;
   startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string): Promise<Run>;
   stopRun(): Promise<void>;
+  startWeakNetwork(ids: number[], deviceIds: string[], packageName: string, profile: WeakNetworkProfileId): Promise<Run>;
+  exportWeakNetworkReport(runId: string): Promise<boolean>;
   openReport(runId: string, caseId?: number, deviceId?: string): Promise<void>;
   resultScreenshot(runId: string, caseId: number, deviceId: string): Promise<string>;
   databaseSave(config: DatabaseConfig): Promise<DatabaseState>;

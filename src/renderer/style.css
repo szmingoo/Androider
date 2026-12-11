@@ -50,10 +50,8 @@
 .installation-device{margin-bottom:22px}
 .installation-device>header{justify-content:space-between;align-items:center}
 .installation-device .button,.installation-apk .button{flex-shrink:0}
-.installation-actions{margin-top:16px;align-items:stretch;grid-auto-rows:1fr}
-.installation-actions>.config-card{display:flex;flex-direction:column;min-width:0}
-.installation-actions footer{justify-content:flex-end;flex-wrap:wrap;margin-top:auto}
-.installation-actions .installation-apk{margin-bottom:20px}
+.package-operation-card{min-width:0}
+.package-operation-card footer{justify-content:flex-end;flex-wrap:wrap;margin-top:20px}
 .installation-targets{min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;border:0;padding:0;margin:0}
 .installation-target{cursor:pointer;display:flex;min-width:0;align-items:center;gap:11px;border:1px solid #e8dfef;border-radius:10px;padding:12px;background:white;position:relative}
 .installation-target:hover,.installation-target.selected{border-color:#a88bd0;background:#faf6ff}
@@ -67,10 +65,37 @@
 .installation-check{display:grid;place-items:center;width:20px;height:20px;border:1px solid #c8b3dc;border-radius:5px;color:white;flex:none}
 .installation-target.selected .installation-check{background:#7956b1;border-color:#7956b1}
 .installation-targets:disabled .installation-target{opacity:.65;cursor:default}
-.installation-results{margin-top:20px}
-.installation-results h2{font-size:14px;overflow-wrap:anywhere}
-.installation-results ul{padding:0;list-style:none}
-.installation-results li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding:10px 0;font-size:12px;overflow-wrap:anywhere}
+.installation-report{margin-top:22px}
+.installation-report>header{justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.installation-report>header p{overflow-wrap:anywhere}
+.installation-table{overflow-x:auto;margin-top:14px}
+.installation-table table{width:100%;min-width:450px;border-collapse:collapse;font-size:13px}
+.installation-table :is(th,td){text-align:left;vertical-align:top;padding:10px 8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.installation-table td small{display:block;margin-top:3px;color:#655a70;font-size:12px}
+.installation-summary{display:flex;flex-wrap:wrap;gap:16px}
+.installation-checking{display:flex;align-items:center;gap:8px;margin-top:12px;color:#655a70}
+.installation-unverified{color:#795017}
+.weak-network-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.weak-network-options footer{justify-content:flex-end;margin-top:16px}
+.weak-network-note{font-size:13px;color:#655a70;margin-bottom:12px}
+.weak-network-cases{min-width:0;border:1px solid var(--border);border-radius:9px;padding:12px 14px}
+.weak-network-cases legend{font-weight:650;padding:0 6px}
+.weak-network-case-list{display:grid;gap:3px;max-height:225px;overflow:auto;margin-top:8px}
+.weak-network-case-list label{padding:6px 0;overflow-wrap:anywhere}
+.weak-network-report{margin-top:22px}
+.weak-network-report>header{justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.weak-network-report td .text-link{display:block;margin-top:4px}
+.uninstall-report{margin-top:22px}
+.uninstall-report>header{justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.uninstall-report code{overflow-wrap:anywhere}
+.uninstall-summary{display:flex;flex-wrap:wrap;gap:16px}
+.uninstall-scope,.uninstall-instance p{font-size:13px;color:#655a70}
+.uninstall-instance{border-top:1px solid var(--border);padding:14px 0}
+.uninstall-instance summary{cursor:pointer;overflow-wrap:anywhere}
+.uninstall-instance summary span{margin-inline-start:12px}
+.uninstall-instance table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
+.uninstall-instance :is(th,td){text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.uninstall-unverified{color:#795017}
 .package-picker{position:relative;min-width:0}
 .package-picker-input{position:relative}
 .package-picker-input input{padding-right:34px}
@@ -132,7 +157,6 @@
 .installation-apk>div{min-width:0}
 .installation-apk strong{display:block;font-size:13px;color:#594964;overflow-wrap:anywhere}
 .installation-apk small{display:block;margin-top:5px;font-size:11px;color:#93819f}
-@media(max-width:1250px){.installation-actions{grid-template-columns:1fr}}
 .mobsf-original{margin:8px 0 11px;font-size:12px}
 .mobsf-original summary{color:#694296;cursor:pointer;display:list-item!important;padding:0!important}
 .mobsf-english{margin:8px 0 0 12px;font-size:11px}

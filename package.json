@@ -43,13 +43,15 @@
     "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "yaml": "2.8.2"
+    "yaml": "2.8.2",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/yauzl": "3.4.0",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "esbuild": "^0.27.0",

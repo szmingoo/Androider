@@ -38,6 +38,14 @@ export class Store {
       this.pendingRunIds = data.pendingRunIds || [];
       for (const run of this.runs) if (run.status === 'running') {
         run.status = 'cancelled'; run.finishedAt = new Date().toISOString(); run.error = '上次运行因程序退出而中断。';
+        for (const device of run.weakNetwork?.devices ?? []) {
+          if (device.setup === 'pending') device.setup = 'skipped';
+          if (device.restoration === 'pending' || device.setup === 'applying') {
+            if (device.setup === 'applying') device.setup = 'failed';
+            device.restoration = 'unverified';
+            device.restorationDetail = '执行中断，未收到实例网卡恢复确认。';
+          }
+        }
         for (const result of run.results) if (['running', 'pending'].includes(result.status)) result.status = result.status === 'running' ? 'cancelled' : 'skipped';
         if (/^[a-f\d-]{36}$/i.test(run.id)) {
           for (const result of run.results) {
@@ -47,7 +55,7 @@ export class Store {
           }
           writeReports(dataPath, run);
           const databaseFile = path.join(dataPath, 'database.json');
-          if (fs.existsSync(databaseFile) && JSON.parse(fs.readFileSync(databaseFile, 'utf8')).enabled) this.pendingRunIds = Array.from(new Set([...this.pendingRunIds, run.id]));
+          if (!run.weakNetwork && fs.existsSync(databaseFile) && JSON.parse(fs.readFileSync(databaseFile, 'utf8')).enabled) this.pendingRunIds = Array.from(new Set([...this.pendingRunIds, run.id]));
         }
       }
     }

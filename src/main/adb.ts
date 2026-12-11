@@ -22,6 +22,12 @@ const installErrors: Record<string, string> = {
   INSTALL_FAILED_MISSING_SPLIT: '所选 APK 缺少安装所需的拆分包。请选择完整 APK。'
 };
 
+export class ApkInstallError extends Error {
+  constructor(message: string, readonly rejectedByAndroid: boolean) {
+    super(message);
+  }
+}
+
 async function applyPackageCommand(adbPath: string, args: string[], timeout: number) {
   const output = await adbCommand(adbPath, args, timeout);
   if (!/^Success\s*$/m.test(output)) throw new Error(output.trim() || 'Android 未返回操作成功的结果。');
@@ -31,8 +37,9 @@ export async function installApk(adbPath: string, deviceId: string, file: string
   try { await applyPackageCommand(adbPath, ['-s', deviceId, 'install', '-r', file], 180000); }
   catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).replaceAll(file, name);
-    const code = detail.match(/\bINSTALL_FAILED_[A-Z_]+\b/)?.[0];
-    throw new Error(code && installErrors[code] ? installErrors[code] : `安装或升级失败。${detail.trim().slice(0, 600)}`);
+    const code = detail.match(/\bINSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]+\b/)?.[0];
+    const message = code && installErrors[code] ? installErrors[code] : `安装或升级失败。${detail.trim().slice(0, 600)}`;
+    throw new ApkInstallError(message, Boolean(code));
   }
 }
 

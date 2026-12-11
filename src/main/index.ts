@@ -2,6 +2,7 @@ import { atomicWrite } from './atomic-write';
 import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Store } from './store';
@@ -32,9 +33,9 @@ import { ApkDiff } from './apk-diff';
 import type { ApkDiffInput } from '../shared/apk-diff';
 import { installedApplications, validatePackageName } from './performance-probe';
 import { withMumuModels } from './mumu-models';
-import { listMumuInstances, setMumuPower } from './mumu-ports';
+import { listMumuInstances, readMumuInstances, setMumuPower } from './mumu-ports';
 import { restoreTestLabForwarding } from './testlab-connection';
-import { retainedRuns, cleanOldReports } from './reports';
+import { retainedRuns, cleanOldReports, renderWeakNetworkReport, writeReports } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
 import { generateCases, listModels, testModelConnection } from './models';
 import { deployLmStudioModel, stopLmStudioModel } from './lm-studio-deploy';
@@ -42,9 +43,15 @@ import type { LmStudioDeployProgress, ModelKind, WorkspaceModel } from '../share
 import { readRequirement } from './documents';
 import { prepareRuntimeProfile } from './profile';
 import { legacyDataDirectory, legacyDataOverride, migrateLegacyProfile } from './legacy';
-import { adbCommand, discoverDevices, installApk, listDevices, readDeviceLogs, screenshot, stopFallbackAdbServer, uninstallApk, validateAddress } from './adb';
+import { adbCommand, discoverDevices, listDevices, readDeviceLogs, screenshot, stopFallbackAdbServer, validateAddress } from './adb';
+import { renderUninstallReport, uninstallAndVerify } from './uninstall';
+import { installAndVerify, readInstalledVersion, renderInstallationReport } from './installation';
+import { readApkManifest } from './apk-manifest';
+import { installationAction, type InstallationApk, type InstallationPreview, type InstallationReport, type InstallationResult, type InstalledVersion } from '../shared/installation';
+import type { UninstallDeviceResult, UninstallReport } from '../shared/uninstall';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
-import type { Device, InstallationApk, SecurityRuntimeInput, Settings, TestCase } from '../shared/types';
+import type { Device, SecurityRuntimeInput, Settings, TestCase } from '../shared/types';
+import { weakNetworkProfiles, type WeakNetworkProfile, type WeakNetworkRun } from '../shared/weak-network';
 
 app.setName('Androider');
 let win: BrowserWindow;
@@ -66,7 +73,13 @@ let codeScans: CodeScans;
 let generation: AbortController | undefined;
 let closing = false;
 const deploying = new Set<LocalService>();
-let installationApk: (InstallationApk & { file: string }) | undefined;
+let installationApk: { info: InstallationApk; file: string; modified: number } | undefined;
+let installationPreview: InstallationPreview | undefined;
+let installationPreviewRequest: string | undefined;
+let installationInProgress = false;
+let lastInstallationReport: InstallationReport | undefined;
+let uninstallInProgress = false;
+let lastUninstallReport: UninstallReport | undefined;
 const packageOperations = new Set<string>();
 const adbPath = app.isPackaged ? path.join(process.resourcesPath, 'platform-tools', 'adb.exe') : path.join(__dirname, '..', 'tools', 'platform-tools', 'adb.exe');
 
@@ -511,53 +524,154 @@ function registerIpc() {
   handle('devices:applications', id => { assertDevice(id); return installedApplications(adbPath, id); });
   handle('installation:applications', async id => installedApplications(adbPath, (await connectedDevice(id)).id, true));
   handle('installation:choose', async () => {
+    if (installationInProgress) throw new Error('请等待当前安装任务结束。');
     const selected = await dialog.showOpenDialog(win, { title: '选择要安装或升级的 APK', properties: ['openFile'], filters: [{ name: 'Android APK', extensions: ['apk'] }] });
     if (selected.canceled || !selected.filePaths.length) return null;
     const file = selected.filePaths[0];
     const stat = await fs.promises.stat(file).catch(() => null);
     if (path.extname(file).toLowerCase() !== '.apk' || !stat?.isFile() || !stat.size) throw new Error('请选择有效且可读取的 APK 文件。');
-    const apk = { id: randomUUID(), name: path.basename(file), size: stat.size };
-    installationApk = { ...apk, file };
-    return apk;
+    const metadata = await readApkManifest(file);
+    const info = { id: randomUUID(), name: path.basename(file), size: stat.size, ...metadata };
+    if (installationInProgress) throw new Error('请等待当前安装任务结束。');
+    installationApk = { info, file, modified: stat.mtimeMs };
+    installationPreview = undefined;
+    return info;
   });
-  handle('installation:install', (id, apkId) => {
-    const apk = installationApk;
+  handle('installation:preview', async (ids: string[], apkId: string): Promise<InstallationPreview> => {
+    const apk = installationApk?.info;
     if (!apk || apk.id !== apkId) throw new Error('请重新选择 APK。');
-    return withPackageOperation(id, device => installApk(adbPath, device.id, apk.file, apk.name));
+    if (!Array.isArray(ids) || !ids.length) throw new Error('请选择安装实例。');
+    ids.forEach(assertDevice);
+    const id = randomUUID();
+    installationPreviewRequest = id;
+    installationPreview = undefined;
+    const devices = await withMumuModels(await listDevices(adbPath));
+    const targets = new Map(ids.map(id => {
+      const device = findDevice(devices, id);
+      return [device?.id || id, { device, label: device?.label || id }];
+    }));
+    const rows = await Promise.all([...targets].map(async ([deviceId, { device, label }]) => {
+      const current: InstalledVersion = device?.state === 'device'
+        ? await readInstalledVersion(adbPath, deviceId, apk.packageName)
+        : { state: 'unknown', detail: '实例未连接，请刷新实例列表。' };
+      return { deviceId, label, current, action: installationAction(current, apk) };
+    }));
+    const preview = { id, apkId, targets: rows };
+    if (installationPreviewRequest === id && installationApk?.info.id === apkId) installationPreview = preview;
+    return preview;
+  });
+  handle('installation:install', async (previewId: string) => {
+    const selected = installationApk;
+    const preview = installationPreview;
+    if (!selected || !preview || preview.id !== previewId || preview.apkId !== selected.info.id) throw new Error('安装预检已过期，请刷新预检。');
+    if (installationInProgress) throw new Error('请等待当前安装任务结束。');
+    installationInProgress = true;
+    installationPreview = undefined;
+    let directory: string | undefined;
+    let stagedFile: string | undefined;
+    try {
+      const { info: apk, file, modified } = selected;
+      const verifySource = async () => {
+        const stats = await fs.promises.stat(file).catch(() => null);
+        if (!stats?.isFile() || stats.mtimeMs !== modified || stats.size !== apk.size) throw new Error('APK 文件已更改或移走，请重新选择。');
+      };
+      await verifySource();
+      directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'androider-install-'));
+      const snapshot = stagedFile = path.join(directory, 'install.apk');
+      await fs.promises.copyFile(file, snapshot);
+      await verifySource();
+      const metadata = await readApkManifest(snapshot);
+      if (metadata.packageName !== apk.packageName || metadata.versionCode !== apk.versionCode || metadata.versionName !== apk.versionName) {
+        throw new Error('APK 包名或版本已变化，请重新选择。');
+      }
+
+      const startedAt = new Date().toISOString();
+      const results = await Promise.all(preview.targets.map(async (target): Promise<InstallationResult> => {
+        if (target.current.state === 'unknown') return { ...target, status: 'skipped', detail: target.current.detail };
+        if (target.action === 'downgrade') return { ...target, status: 'skipped', detail: '目标 APK 的版本号低于已安装版本。' };
+        try {
+          return await withPackageOperation(target.deviceId, device =>
+            installAndVerify(adbPath, { ...target, deviceId: device.id }, apk, snapshot));
+        } catch (error) {
+          return { ...target, status: 'skipped', detail: (error instanceof Error ? error.message : String(error)).slice(0, 600) };
+        }
+      }));
+      lastInstallationReport = { id: randomUUID(), apk, startedAt, finishedAt: new Date().toISOString(), results };
+      return lastInstallationReport;
+    } finally {
+      if (stagedFile) await fs.promises.unlink(stagedFile).catch(() => undefined);
+      if (directory) await fs.promises.rmdir(directory).catch(() => undefined);
+      installationInProgress = false;
+    }
+  });
+  handle('installation:export', async (id: string) => {
+    const report = lastInstallationReport;
+    if (!report || report.id !== id) throw new Error('找不到可下载的安装升级报告。');
+    const selected = await dialog.showSaveDialog(win, {
+      title: '下载安装升级报告', defaultPath: `安装升级报告-${report.apk.packageName}-${report.id.slice(0, 8)}.html`,
+      filters: [{ name: 'HTML 报告', extensions: ['html'] }]
+    });
+    if (selected.canceled || !selected.filePath) return false;
+    atomicWrite(selected.filePath, renderInstallationReport(report));
+    return true;
   });
   async function uninstallApplications(ids: string[], name: string) {
     if (!Array.isArray(ids) || !ids.length) throw new Error('请选择要卸载应用的实例。');
     ids.forEach(assertDevice);
     const packageName = validatePackageName(name);
-    const devices = await withMumuModels(await listDevices(adbPath));
-    const targets = new Map<string, string>();
-    for (const id of ids) {
-      const device = findDevice(devices, id);
-      targets.set(device?.id || id, device ? `${device.label}（${device.id}）` : id);
+    if (uninstallInProgress) throw new Error('已有卸载任务正在进行。');
+    uninstallInProgress = true;
+    try {
+      const devices = await withMumuModels(await listDevices(adbPath));
+      const targets = new Map<string, string>();
+      for (const id of ids) {
+        const device = findDevice(devices, id);
+        targets.set(device?.id || id, device?.label || id);
+      }
+      const instances = [...targets].map(([id, label]) => label === id ? id : `${label}（${id}）`);
+      const answer = await dialog.showMessageBox(win, {
+        type: 'warning', title: '卸载应用', message: `从 ${targets.size} 台实例卸载 ${packageName}？`,
+        detail: `应用及其本地数据将从以下实例删除。\n${instances.join('\n')}`,
+        buttons: ['取消', '卸载'], defaultId: 0, cancelId: 0, noLink: true
+      });
+      if (answer.response !== 1) return null;
+      const startedAt = new Date().toISOString();
+      const results = await Promise.all([...targets].map(async ([deviceId, label]): Promise<UninstallDeviceResult> => {
+        try {
+          const result = await withPackageOperation(deviceId, async device => {
+            if (!(await installedApplications(adbPath, device.id, true)).some(app => app.packageName === packageName)) {
+              throw new Error('此实例中找不到可卸载的目标应用。');
+            }
+            return uninstallAndVerify(adbPath, device, packageName);
+          });
+          return { ...result, label };
+        } catch (cause) {
+          return { deviceId, label, command: 'skipped', detail: cause instanceof Error ? cause.message : String(cause), users: [], paths: [], notes: [] };
+        }
+      }));
+      lastUninstallReport = { id: randomUUID(), packageName, startedAt, finishedAt: new Date().toISOString(), devices: results };
+      return lastUninstallReport;
+    } finally {
+      uninstallInProgress = false;
     }
-    const answer = await dialog.showMessageBox(win, {
-      type: 'warning', title: '卸载应用', message: `从 ${targets.size} 台实例卸载 ${packageName}？`,
-      detail: `应用及其本地数据将从以下实例删除。\n${[...targets.values()].join('\n')}`,
-      buttons: ['取消', '卸载'], defaultId: 0, cancelId: 0, noLink: true
-    });
-    if (answer.response !== 1) return null;
-    return Promise.all([...targets.keys()].map(async deviceId => {
-      try {
-        await withPackageOperation(deviceId, async device => {
-          if (!(await installedApplications(adbPath, device.id, true)).some(app => app.packageName === packageName)) {
-            throw new Error('此实例中找不到可卸载的目标应用。');
-          }
-          await uninstallApk(adbPath, device.id, packageName);
-        });
-        return { deviceId };
-      } catch (cause) { return { deviceId, error: cause instanceof Error ? cause.message : String(cause) }; }
-    }));
   }
   handle('installation:uninstall-many', uninstallApplications);
   handle('installation:uninstall', async (id, name) => {
-    const results = await uninstallApplications([id], name);
-    if (!results) return false;
-    if (results[0].error) throw new Error(results[0].error);
+    const report = await uninstallApplications([id], name);
+    if (!report) return false;
+    const result = report.devices[0];
+    if (result.command !== 'success') throw new Error(result.detail || '卸载失败。');
+    return true;
+  });
+  handle('uninstall:export', async (id: string) => {
+    const report = lastUninstallReport;
+    if (!report || report.id !== id) throw new Error('找不到可下载的卸载报告。');
+    const selected = await dialog.showSaveDialog(win, {
+      title: '下载卸载报告', defaultPath: `卸载报告-${report.packageName}-${report.id.slice(0, 8)}.html`,
+      filters: [{ name: 'HTML 报告', extensions: ['html'] }]
+    });
+    if (selected.canceled || !selected.filePath) return false;
+    atomicWrite(selected.filePath, renderUninstallReport(report));
     return true;
   });
   handle('security:state', () => ({
@@ -638,7 +752,8 @@ function registerIpc() {
   });
   handle('stability:report', async (id, native) => { const error = await shell.openPath(stabilityRunner.reportFile(id, native === true)); if (error) throw new Error(error); });
   handle('stability:folder', async id => { const error = await shell.openPath(stabilityRunner.folder(id)); if (error) throw new Error(error); });
-  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string) => {
+  async function startCaseRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string, profile?: WeakNetworkProfile) {
+    if (closing) throw new Error('Androider 正在关闭。');
     checkNoActiveExploration();
     if (!Array.isArray(ids) || !ids.length || ids.length > 2000 || new Set(ids).size !== ids.length) throw new Error('请至少选择一条用例。');
     if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 32 || new Set(deviceIds).size !== deviceIds.length) throw new Error('请在模拟器配置中选择 1–32 个实例。');
@@ -660,7 +775,39 @@ function registerIpc() {
         }
       }
     }
-    return runner.start(cases, targets, kind, runPackage || undefined);
+    let network: WeakNetworkRun | undefined;
+    if (profile) {
+      const [mumu, labeled] = await Promise.all([readMumuInstances(), withMumuModels(connected)]);
+      const instances = mumu.instances.filter(instance => instance.state === 'running');
+      const devices = targets.map(id => {
+        const instance = instances.find(instance => instance.addresses.some(address => findDevice(connected, address)?.id === id));
+        if (!instance) throw new Error(`实例 ${id} 未匹配到正在运行的本机 MuMu。请刷新实例列表后重试。`);
+        return { id, label: labeled.find(device => device.id === id)?.label || instance.name, setup: 'pending' as const, restoration: 'not-needed' as const };
+      });
+      network = { packageName: runPackage, profile, devices };
+    }
+    if (closing) throw new Error('Androider 正在关闭。');
+    checkNoActiveExploration();
+    if (visualComparisons.activeId) throw new Error('页面对比正在执行，请先停止或等待结束。');
+    for (const id of targets) checkPackageOperation(findDevice(connected, id)!);
+    return runner.start(cases, targets, kind, runPackage || undefined, network);
+  }
+  handle('run:start', (ids, deviceIds, kind, packageName) => startCaseRun(ids, deviceIds, kind, packageName));
+  handle('weak-network:start', (ids: number[], deviceIds: string[], packageName: string, profile: keyof typeof weakNetworkProfiles) => {
+    if (typeof profile !== 'string' || !Object.hasOwn(weakNetworkProfiles, profile)) throw new Error('请选择有效的弱网环境。');
+    if (typeof packageName !== 'string' || !packageName.trim()) throw new Error('请填写被测应用包名。');
+    return startCaseRun(ids, deviceIds, 'batch', packageName.trim(), weakNetworkProfiles[profile]);
+  });
+  handle('weak-network:export', async (id: string) => {
+    const run = store.runs.find(item => item.id === id && item.weakNetwork);
+    if (!run || run.status === 'running') throw new Error('弱网报告尚未生成。');
+    const selected = await dialog.showSaveDialog(win, {
+      title: '下载弱网测试报告', defaultPath: `弱网测试报告-${run.id.slice(0, 8)}.html`,
+      filters: [{ name: 'HTML 报告', extensions: ['html'] }]
+    });
+    if (selected.canceled || !selected.filePath) return false;
+    atomicWrite(selected.filePath, renderWeakNetworkReport(run));
+    return true;
   });
   handle('run:stop', () => runner.stop());
   handle('report:open', async (runId: string, caseId?: number, deviceId?: string) => {
@@ -721,7 +868,13 @@ function registerIpc() {
     const before = [...store.runs];
     await database.save({ ...database.config, enabled: false });
     const backup = path.join(store.dataPath, 'local-workspace.json');
-    if (fs.existsSync(backup)) { const local = JSON.parse(fs.readFileSync(backup, 'utf8')); store.project = validateProject(local.project); store.runs = local.runs || []; fs.unlinkSync(backup); }
+    if (fs.existsSync(backup)) {
+      const local = JSON.parse(fs.readFileSync(backup, 'utf8'));
+      store.project = validateProject(local.project);
+      store.runs = [...before.filter(run => run.weakNetwork), ...(local.runs || []).filter((run: import('../shared/types').Run) => !run.weakNetwork)]
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+      fs.unlinkSync(backup);
+    }
     store.save(); cleanOldReports(store.dataPath, before, store.runs); return snapshot();
   });
   handle('database:refresh', async () => { if (runner.active) throw new Error('正在执行测试，请稍后再同步。'); await database.connect(); await refreshDatabase(); return snapshot(); });
@@ -757,10 +910,16 @@ async function refreshDatabase(activate = false) {
     store.atomic('local-workspace.json', JSON.stringify({ project: store.project, runs: store.runs }));
     database.enable();
   }
-  store.project = project; store.runs = runs; store.save();
+  store.project = project;
+  store.runs = [...before.filter(run => run.weakNetwork), ...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  store.save();
   cleanOldReports(store.dataPath, before, store.runs);
 }
 async function ensureReports(run: import('../shared/types').Run) {
+  if (run.weakNetwork) {
+    if (!fs.existsSync(path.join(store.dataPath, 'reports', run.id, 'index.html'))) writeReports(store.dataPath, run);
+    return;
+  }
   if (database.config.enabled && (run.results.some(r => r.report === 'database' || r.screenshot === 'database') || !fs.existsSync(path.join(store.dataPath, 'reports', run.id, 'index.html')))) {
     await database.materialize(run); store.save();
   }
@@ -789,7 +948,7 @@ else {
       security: securityConfiguration, figma: figmaConfiguration, scanner: securityScanner
     });
     runner = new Runner(store, adbPath, path.join(__dirname, 'worker.cjs'), run => { if (!win.isDestroyed()) win.webContents.send('run:update', run); }, async run => {
-      if (!database.config.enabled) return;
+      if (!database.config.enabled || run.weakNetwork) return;
       store.pendingRunIds = Array.from(new Set([...store.pendingRunIds, run.id])); store.save();
       // Enabled but not connected yet: keep the result queued for the next reconnect
       // instead of surfacing a misleading red error that looks like a test failure.
@@ -846,18 +1005,20 @@ else {
 
       const securityId = securityScanner.state().activeId;
       const visualId = visualComparisons.activeId;
+      const weakNetworkActive = Boolean(runner.active?.weakNetwork);
+      const stop = visualId ? visualComparisons.stop(visualId) : runner.stop();
       const cleanup = Promise.all([
-        visualId ? visualComparisons.stop(visualId) : runner.stop(),
+        stop,
         regressions.close(),
         stabilityLoops.stop(),
         apkDiff.close(),
         codeScans.close(),
         stabilityRunner.stopActive(),
         securityId ? securityScanner.cancel(securityId) : undefined,
-        stopFallbackAdbServer()
+        weakNetworkActive ? stop.catch(() => undefined).then(stopFallbackAdbServer) : stopFallbackAdbServer()
       ]).catch(() => undefined).finally(() => { try { securityScanner.close(); } catch { /* Force exit below regardless. */ } });
 
-      void Promise.race([cleanup, new Promise(resolve => setTimeout(resolve, 2500))]).finally(() => app.exit(0));
+      void Promise.race([cleanup, new Promise(resolve => setTimeout(resolve, weakNetworkActive ? 22000 : 2500))]).finally(() => app.exit(0));
     });
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Androider 启动失败', error.message); app.quit(); });
