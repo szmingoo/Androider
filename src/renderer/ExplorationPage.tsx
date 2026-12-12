@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FileText, FolderOpen, Loader2, Play, RefreshCw, ShieldCheck, Square } from 'lucide-react';
 import type { Device, InstalledApplication, StabilityOptions, StabilitySession, StabilityState, StabilitySummary } from '../shared/types';
 import { findDevice } from '../shared/devices';
-import { explorationEndLabels, explorationStillEvents, formatCrudAbandon, validExplorationLogin } from '../shared/exploration';
+import { explorationEndLabels, explorationStillEvents, formatCrudAbandon, validOptionalExplorationLogin } from '../shared/exploration';
 import { PackagePicker } from './PackagePicker';
 import { formOptions, StabilityOptionsFields, useStabilityRules, validStabilityForm } from './StabilityOptionsFields';
 
@@ -166,7 +166,7 @@ export function ExplorationPage({ devices, devicesBusy, refreshDevices, preferre
   const progress = Math.max(timeProgress, eventProgress);
   const findings = session && (session.crashCount + session.anrCount + session.ruleFailures + session.ruleErrors > 0 || [1, 2, 3].includes(session.exitCode ?? 0));
   const figmaCoverage = session?.figmaCoverage;
-  const validOptions = validStabilityForm(options) && validExplorationLogin(options.login);
+  const validOptions = validStabilityForm(options) && validOptionalExplorationLogin(options.login);
   const canStart = !otherRunning && !busy && !loading && !scriptBusy && engine?.ready && online.some(device => device.id === deviceId)
     && !appsBusy && validOptions && applications.some(item => item.packageName === packageName);
   const startHint = otherRunning ? '另一项测试正在运行，请等待结束或先停止该测试'
@@ -175,7 +175,7 @@ export function ExplorationPage({ devices, devicesBusy, refreshDevices, preferre
     : !packageName ? '请选择或输入要测试的应用包名'
     : !applications.some(item => item.packageName === packageName) ? `当前设备未安装 ${packageName}，请选择已安装的应用`
     : scriptBusy ? '正在读取此应用的规则脚本…' : !validStabilityForm(options) ? '请检查测试时长、操作间隔和事件上限的范围'
-    : !validExplorationLogin(options.login) ? '请输入自动登录账号和密码' : restoredHint;
+    : !validOptionalExplorationLogin(options.login) ? '自动登录的账号和密码请同时填写，或全部留空' : restoredHint;
   return <div className="stability-page">
     <div className="page-heading"><div><div className="eyebrow">应用专项测试</div><h1>{testName}</h1><p>自动探索应用页面，记录崩溃、无响应及规则检查结果</p></div><span className="stability-engine"><ShieldCheck size={15}/>Kea2 {engine?.version || '1.2.4'}</span></div>
     <section className="config-card performance-controls stability-config">

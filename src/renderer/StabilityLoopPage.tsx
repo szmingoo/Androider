@@ -3,7 +3,7 @@ import { ChevronLeft, Download, History, Play, Square } from 'lucide-react';
 import type { Device, InstalledApplication, PerformanceSession } from '../shared/types';
 import type { RegressionRow } from '../shared/regression';
 import { explorationLeakRule, explorationMemory, leakRule, loopLoginStatus, loopNativeReportLabel, loopProgressMessage, loopStatus, loopTiming, summarizeLoop, summarizeLoopEvents, type StabilityLoopEvidence, type StabilityLoopInput, type StabilityLoopRecord } from '../shared/stability-loop';
-import { explorationEndLabels, validExplorationLogin } from '../shared/exploration';
+import { explorationEndLabels, validOptionalExplorationLogin } from '../shared/exploration';
 import { selectedDeviceIds } from '../shared/devices';
 import { PackagePicker } from './PackagePicker';
 import { PerformanceChart } from './PerformancePage';
@@ -42,7 +42,7 @@ export function StabilityLoopPage({ devices, preferredDevices, preferredPackage,
   const disabled = pending || Boolean(current);
   const effectiveStop = mode === 'kea2' ? 'time' : 'rounds';
   const rules = useStabilityRules(packageName, mode === 'kea2' && !disabled && !history, setOptions, setError, notice);
-  const validKea2 = !rules.scriptBusy && validStabilityForm(options) && options.minutes > 0 && validExplorationLogin(options.login);
+  const validKea2 = !rules.scriptBusy && validStabilityForm(options) && options.minutes > 0 && validOptionalExplorationLogin(options.login);
 
   useEffect(() => {
     let alive = true;

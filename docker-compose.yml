@@ -5,7 +5,7 @@ services:
     container_name: appauto-postgres
     restart: unless-stopped
     ports:
-      - "0.0.0.0:15432:5432"
+      - "${APPAUTO_BIND_ADDRESS:-0.0.0.0}:15432:5432"
     environment:
       POSTGRES_DB: appauto
       POSTGRES_USER: appauto

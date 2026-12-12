@@ -1,13 +1,14 @@
 name: appauto-testlab
 services:
   testlab:
+    image: appauto-testlab:local
     build:
       context: ./test-apk/server
       dockerfile: Dockerfile
     container_name: appauto-testlab
     restart: unless-stopped
     ports:
-      - "0.0.0.0:8765:8765"
+      - "${APPAUTO_BIND_ADDRESS:-0.0.0.0}:8765:8765"
     environment:
       TESTLAB_DB_PATH: /data/testlab.sqlite3
       TESTLAB_INITIAL_PASSWORD: ${TESTLAB_INITIAL_PASSWORD:-123456}

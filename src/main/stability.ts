@@ -12,7 +12,7 @@ import { figmaScope } from './figma-catalog';
 import { FigmaCoverage, figmaCoverageReport } from './figma-coverage';
 import type { ExplorationScreen } from './figma-match';
 import type { Device, StabilityOptions, StabilitySession, StabilityState, StabilitySummary, StabilityUpdate } from '../shared/types';
-import { explorationCrudLabels, explorationEndLabels, explorationStillEvents, formatCrudAbandon, formatExplorationCrud, validExplorationLogin, type ExplorationCrudStep } from '../shared/exploration';
+import { explorationCrudLabels, explorationEndLabels, explorationStillEvents, formatCrudAbandon, formatExplorationCrud, validExplorationLogin, validOptionalExplorationLogin, type ExplorationCrudStep } from '../shared/exploration';
 
 const validId = (id: string) => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const live = (status: StabilitySummary['status']) => ['starting', 'running', 'stopping'].includes(status);
@@ -40,8 +40,10 @@ export function validateStabilityOptions(value: StabilityOptions, purpose?: Stab
     if (value.figmaLink.trim()) result.figmaLink = figmaScope(value.figmaLink).link;
   }
   if (exploratory) {
-    if (!validExplorationLogin(value.login)) throw new Error('探索测试必须填写自动登录账号和密码。');
-    result.login = { username: value.login.username.trim(), password: value.login.password };
+    if (!validOptionalExplorationLogin(value.login)) throw new Error('自动登录的账号和密码请同时填写，或全部留空。');
+    if (validExplorationLogin(value.login)) {
+      result.login = { username: value.login.username.trim(), password: value.login.password };
+    }
     if (purpose !== 'loop' || result.figmaLink) result.explorationStillEvents = explorationStillEvents;
   }
   if (value.script) {

@@ -7,7 +7,7 @@ services:
       MINIO_ROOT_USER: appauto
       MINIO_ROOT_PASSWORD: "${APPAUTO_MINIO_SECRET:?missing MinIO secret}"
     ports:
-      - "0.0.0.0:19092:9000"
+      - "${APPAUTO_BIND_ADDRESS:-0.0.0.0}:19092:9000"
     volumes:
       - data:/data
     restart: unless-stopped

@@ -5,7 +5,7 @@ services:
     container_name: appauto-mobsf
     restart: unless-stopped
     ports:
-      - "0.0.0.0:18000:8000"
+      - "${APPAUTO_BIND_ADDRESS:-0.0.0.0}:18000:8000"
     environment:
       MOBSF_API_KEY: ${APPAUTO_MOBSF_API_KEY:?Run scripts/setup-mobsf.ps1 first}
       MOBSF_ASYNC_ANALYSIS: "0"

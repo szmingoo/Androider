@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { FileCode2, X } from 'lucide-react';
-import { explorationStillEvents } from '../shared/exploration';
+import { explorationStillEvents, validOptionalExplorationLogin } from '../shared/exploration';
 import type { SavedStabilityScript, StabilityOptions } from '../shared/types';
 
 type SetOptions = Dispatch<SetStateAction<StabilityOptions>>;
@@ -94,13 +94,14 @@ export function StabilityOptionsFields({ showScreenshots = true, showLogin = fal
       <small>{options.figmaLink?.trim() ? '导入可见画板并匹配设备截图。全部确认覆盖后自动结束，仍可设置时长或事件上限。' : timedStability ? '留空时达到设定时长或探索事件上限后结束。' : `留空时连续 ${explorationStillEvents} 个事件未发现新的页面或弹窗结构，或先达到时长／事件上限时结束。`}</small>
     </label>
     {showLogin && <div className="exploration-login">
-      <div className="exploration-login-head"><strong>自动登录 <span className="field-helper">必填</span></strong>
-        <p>填写测试账号和密码。发现登录页时会尝试登录，凭据仅供本次运行使用。</p>
+      <div className="exploration-login-head"><strong>自动登录 <span className="field-helper">可选</span></strong>
+        <p>两项都留空时直接开始探索。两项都填写时，发现登录页会先尝试登录。凭据仅供本次运行使用。</p>
       </div>
       <div className="stability-options">
-        <label className="field">账号<span className="field-helper">必填</span><input aria-label="自动登录账号" type="text" autoComplete="off" required value={options.login?.username || ''} placeholder="测试账号 / 用户名 / 手机号" onChange={event => setOptions(previous => ({ ...previous, login: { username: event.target.value, password: previous.login?.password || '' } }))}/></label>
-        <label className="field">密码<span className="field-helper">必填</span><input aria-label="自动登录密码" type="password" autoComplete="off" required value={options.login?.password || ''} placeholder="测试账号密码" onChange={event => setOptions(previous => ({ ...previous, login: { username: previous.login?.username || '', password: event.target.value } }))}/></label>
+        <label className="field">账号<input aria-label="自动登录账号" type="text" autoComplete="off" value={options.login?.username || ''} placeholder="测试账号 / 用户名 / 手机号" onChange={event => setOptions(previous => ({ ...previous, login: { username: event.target.value, password: previous.login?.password || '' } }))}/></label>
+        <label className="field">密码<input aria-label="自动登录密码" type="password" autoComplete="off" value={options.login?.password || ''} placeholder="测试账号密码" onChange={event => setOptions(previous => ({ ...previous, login: { username: previous.login?.username || '', password: event.target.value } }))}/></label>
       </div>
+      {!validOptionalExplorationLogin(options.login) && <small className="error-text" role="status">自动登录的账号和密码请同时填写，或全部留空。</small>}
     </div>}
     <div className="stability-rule-row"><div><strong>业务规则（可选）</strong><p>{options.script ? <span aria-label="当前规则脚本">{options.script.name}</span> : '可导入 Kea2 规则脚本，在探索过程中引导操作并检查业务断言。'}</p></div><button type="button" className="button" disabled={scriptBusy || !canUseScript} onClick={() => void change('import')}><FileCode2 size={14}/>导入规则脚本</button>{options.script && <button type="button" className="icon-button" disabled={scriptBusy} aria-label="移除规则脚本" onClick={() => void change('remove')}><X size={16}/></button>}</div>
     <div className="stability-script-picker"><label className="field"><select aria-label="已保存规则脚本" value={selectedId} disabled={scriptBusy || !savedScripts.length} onChange={event => setSelectedId(event.target.value)}><option value="">{savedScripts.length ? '选择要应用的规则脚本' : '暂无已保存脚本，请先导入'}</option>{savedScripts.map(script => <option key={script.id} value={script.id}>{script.name} · 来源 {script.packageName} · {time(script.importedAt)}</option>)}</select></label><button type="button" className="button" disabled={scriptBusy || !selectedId || !canUseScript} onClick={() => void change('apply')}>应用脚本</button></div>

@@ -1,0 +1,22 @@
+name: appauto-scan
+services:
+  scanner:
+    image: appauto-service:1
+    build:
+      context: ./scripts/code-scan-runtime
+      dockerfile: Dockerfile.service
+    container_name: appauto-service
+    restart: unless-stopped
+    ports:
+      - "${APPAUTO_BIND_ADDRESS:-127.0.0.1}:8090:8090"
+    environment:
+      SCAN_SERVICE_TOKEN: ${SCAN_SERVICE_TOKEN:?Run scripts/deploy-docker.ps1 first}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2))['ok']"
+      interval: 5s
+      timeout: 3s
+      retries: 12
